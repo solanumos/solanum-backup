@@ -168,3 +168,16 @@ pub fn run(events: bool) -> ExitCode {
     }
     code(&ran, events)
 }
+
+pub fn plain(args: &[&str]) -> ExitCode {
+    let restic = match Restic::open() {
+        Ok(restic) => restic,
+        Err(why) => return refused(&why, false),
+    };
+    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    let ran = work::run(&restic, &args, Shown::Plain, &mut |_| {});
+    if !ran.ok() {
+        eprintln!("{}", ran.why(&restic.location));
+    }
+    code(&ran, false)
+}

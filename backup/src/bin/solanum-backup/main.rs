@@ -1,5 +1,6 @@
 mod jobs;
 mod setup;
+mod show;
 
 use std::env;
 use std::io;
@@ -11,6 +12,9 @@ use solanum_common::{log, run};
 const OPTIONS: [&str; 4] = ["--json", "--events", "--copy", "--help"];
 const USAGE: &str = "usage: solanum-backup init LOCATION        set up where backups go: a folder, a USB drive, s3:, b2: or rclone:
        solanum-backup run [--events]       back up your home folder now
+       solanum-backup list [--json]        the backups, newest first
+       solanum-backup files ID FOLDER --json
+                                           what a folder held in a backup
        solanum-backup keys                 type the keys for an s3: or b2: location again
        solanum-backup password             show the backup password, after an administrator's password
 
@@ -76,6 +80,8 @@ fn main() -> ExitCode {
         [] if options.is_empty() => none(),
         ["init", location] => setup::init(location),
         ["run"] => jobs::run(events),
+        ["list"] => show::list(json),
+        ["files", id, folder] if json => show::files(id, folder),
         ["keys"] => setup::keys(),
         ["password"] => setup::password(),
         _ => usage(),
