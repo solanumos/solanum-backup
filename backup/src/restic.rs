@@ -181,9 +181,14 @@ impl Restic {
         limit.capture("restic", args)
     }
 
-    pub fn exists(&self) -> bool {
-        self.capture(PROBE, &["cat", "config", "--no-lock"])
-            .is_ok_and(|output| output.ok())
+    pub fn exists(&self) -> Result<bool, String> {
+        match self.capture(PROBE, &["cat", "config", "--no-lock"]) {
+            Ok(output) if output.code == Some(WRONG_PASSWORD) => {
+                Err(failed(&output, &self.location))
+            }
+            Ok(output) => Ok(output.ok()),
+            Err(_) => Ok(false),
+        }
     }
 
     pub fn unlock(&self) -> bool {

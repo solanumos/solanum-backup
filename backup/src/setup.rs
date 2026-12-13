@@ -132,7 +132,7 @@ pub fn set_up(location: &str, ask: &mut Ask, plain: bool) -> Result<Made, String
             .set("location", location)
             .map_err(|error| error.to_string())?;
         let restic = Restic::at(location);
-        if restic.exists() {
+        if restic.exists()? {
             return Ok(false);
         }
         create(&restic, plain).map(|()| true)
