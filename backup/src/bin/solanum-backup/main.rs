@@ -5,7 +5,10 @@ mod show;
 mod timer;
 
 use std::env;
+use std::ffi::OsStr;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::process::ExitCode;
 
 use solanum_common::words::{self, t};
@@ -62,29 +65,40 @@ fn none() -> ExitCode {
     usage()
 }
 
+fn unreadable(word: &OsStr) -> ExitCode {
+    eprintln!(
+        "{}",
+        t(
+            "%s has letters solanum-backup can't read",
+            &[&Path::new(word).display()]
+        )
+    );
+    ExitCode::from(2)
+}
+
 fn main() -> ExitCode {
     log::start("solanum-backup");
     words::start("solanum-backup");
     let (mut words, mut options, mut ended) = (Vec::new(), Vec::new(), false);
-    for arg in env::args().skip(1) {
+    for arg in env::args_os().skip(1) {
         if ended {
             words.push(arg);
         } else if arg == "--" {
             ended = true;
         } else if arg == "-h" {
             options.push("--help".to_string());
-        } else if arg.starts_with('-') && arg.len() > 1 {
-            if !OPTIONS.contains(&arg.as_str()) {
-                eprintln!("{}", t("solanum-backup has no option %s", &[&arg]));
+        } else if arg.as_bytes().starts_with(b"-") && arg.len() > 1 {
+            let Some(option) = arg.to_str().filter(|option| OPTIONS.contains(option)) else {
+                let shown = Path::new(&arg).display();
+                eprintln!("{}", t("solanum-backup has no option %s", &[&shown]));
                 return usage();
-            }
-            options.push(arg);
+            };
+            options.push(option.to_string());
         } else {
             words.push(arg);
         }
     }
     let has = |name: &str| options.iter().any(|option| option == name);
-    let words: Vec<&str> = words.iter().map(String::as_str).collect();
     if has("--help") {
         println!("{}", t(USAGE, &[]));
         return ExitCode::SUCCESS;
@@ -95,7 +109,7 @@ fn main() -> ExitCode {
             _ => usage(),
         };
     }
-    let first = words.first().copied().unwrap_or("");
+    let first = words.first().and_then(|word| word.to_str()).unwrap_or("");
     let (json, events, copy) = (has("--json"), has("--events"), has("--copy"));
     let wrong = (json && !matches!(first, "list" | "status" | "files"))
         || (events && !matches!(first, "run" | "restore" | "restore-path"))
@@ -103,6 +117,18 @@ fn main() -> ExitCode {
     if wrong {
         return usage();
     }
+    if let [command, id, path] = &words[..] {
+        if command == "restore-path" {
+            return match id.to_str() {
+                Some(id) => jobs::put_back(id, Path::new(path), copy, events),
+                None => unreadable(id),
+            };
+        }
+    }
+    if let Some(word) = words.iter().find(|word| word.to_str().is_none()) {
+        return unreadable(word);
+    }
+    let words: Vec<&str> = words.iter().filter_map(|word| word.to_str()).collect();
     match words[..] {
         [] if options.is_empty() => none(),
         ["init", location] => setup::init(location),
@@ -111,7 +137,6 @@ fn main() -> ExitCode {
         ["files", id, folder] if json => show::files(id, folder),
         ["status"] if json => show::status(),
         ["restore", id, folder] => jobs::restore(id, folder, events),
-        ["restore-path", id, path] => jobs::put_back(id, path, copy, events),
         ["mount", folder] => jobs::mount(folder),
         ["check"] => jobs::plain(&["check"]),
         ["prune"] => jobs::prune(),

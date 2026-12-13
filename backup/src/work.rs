@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::process::CommandExt;
 use std::process::Stdio;
@@ -118,7 +119,7 @@ fn signal(pid: u32, group: bool, signal: libc::c_int) {
     unsafe { libc::kill(target, signal) };
 }
 
-pub fn run(restic: &Restic, args: &[String], shown: Shown, heard: &mut dyn FnMut(Said)) -> Ran {
+pub fn run(restic: &Restic, args: &[OsString], shown: Shown, heard: &mut dyn FnMut(Said)) -> Ran {
     let ran = once(restic, args, shown, heard);
     if ran.stopped || ran.code != Some(restic::LOCKED) || !restic.unlock() {
         return ran;
@@ -126,12 +127,12 @@ pub fn run(restic: &Restic, args: &[String], shown: Shown, heard: &mut dyn FnMut
     once(restic, args, shown, heard)
 }
 
-fn once(restic: &Restic, args: &[String], shown: Shown, heard: &mut dyn FnMut(Said)) -> Ran {
+fn once(restic: &Restic, args: &[OsString], shown: Shown, heard: &mut dyn FnMut(Said)) -> Ran {
     catch();
     let events = shown == Shown::Events;
     let mut all = Vec::new();
     if events {
-        all.push("--json".to_string());
+        all.push("--json".into());
     }
     all.extend(args.iter().cloned());
     let mut command = restic.command(&all);

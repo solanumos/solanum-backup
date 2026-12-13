@@ -1,6 +1,7 @@
 use std::cmp::Reverse;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
 use std::process::Command;
 
@@ -55,15 +56,15 @@ pub fn snapshot(id: &str) -> bool {
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
 }
 
-pub fn literal(path: &str) -> String {
-    let mut text = String::new();
-    for letter in path.chars() {
-        if matches!(letter, '\\' | '*' | '?' | '[') {
-            text.push('\\');
+pub fn literal(path: &OsStr) -> OsString {
+    let mut text = Vec::new();
+    for &letter in path.as_bytes() {
+        if matches!(letter, b'\\' | b'*' | b'?' | b'[') {
+            text.push(b'\\');
         }
         text.push(letter);
     }
-    text
+    OsString::from_vec(text)
 }
 
 fn told(errors: &str) -> Option<String> {
@@ -167,7 +168,7 @@ impl Restic {
         env
     }
 
-    pub fn command(&self, args: &[String]) -> Command {
+    pub fn command(&self, args: &[OsString]) -> Command {
         let mut command = Command::new("restic");
         command.args(args).envs(self.env());
         command

@@ -1,4 +1,5 @@
 use std::env;
+use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -95,21 +96,20 @@ fn awake() -> Option<Inhibitor> {
 
 pub fn backup(restic: &Restic, events: bool) -> Ran {
     let home = paths::home();
-    let mut args: Vec<String> = vec![
+    let mut args: Vec<OsString> = vec![
         "backup".into(),
-        home.to_string_lossy().into_owned(),
+        home.clone().into_os_string(),
         "--exclude-caches".into(),
     ];
     for file in [files::shipped_excludes(), files::excludes()] {
         if file.is_file() {
-            args.push(format!("--exclude-file={}", file.display()));
+            args.push(format!("--exclude-file={}", file.display()).into());
         }
     }
     if let Some(inside) = location::in_home(&restic.location, &home) {
-        args.push(format!(
-            "--exclude={}",
-            restic::literal(&inside.to_string_lossy())
-        ));
+        let mut exclude = OsString::from("--exclude=");
+        exclude.push(restic::literal(inside.as_os_str()));
+        args.push(exclude);
     }
     if events {
         events::send(&Event::new(
@@ -229,10 +229,10 @@ pub fn restore(id: &str, folder: &str, events: bool) -> ExitCode {
         let busy = t("Putting backup %s into %s", &[&id, &folder.display()]);
         events::send(&Event::new(Kind::Busy, &busy));
     }
-    let args = vec![
-        "restore".to_string(),
-        id.to_string(),
-        format!("--target={}", folder.display()),
+    let args: Vec<OsString> = vec![
+        "restore".into(),
+        id.into(),
+        format!("--target={}", folder.display()).into(),
     ];
     let ran = work::run(&restic, &args, shown(events), &mut listener(events));
     let (count, bytes) = restored(&ran);
@@ -266,15 +266,17 @@ pub fn restore(id: &str, folder: &str, events: bool) -> ExitCode {
     code(&ran, events)
 }
 
-pub fn put_back(id: &str, path: &str, copy: bool, events: bool) -> ExitCode {
+pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
     let home = paths::home();
-    let asked = Path::new(path);
     if !restic::snapshot(id) {
         return refused(&t("%s isn't the ID of a backup", &[&id]), events);
     }
     if !asked.is_absolute() || !location::inside(asked, &home) {
         return refused(
-            &t("%s isn't a file or folder in your home folder", &[&path]),
+            &t(
+                "%s isn't a file or folder in your home folder",
+                &[&asked.display()],
+            ),
             events,
         );
     }
@@ -299,11 +301,13 @@ pub fn put_back(id: &str, path: &str, copy: bool, events: bool) -> ExitCode {
             );
         }
     };
-    let args = vec![
-        "restore".to_string(),
-        id.to_string(),
-        format!("--target={}", work.display()),
-        format!("--include={}", restic::literal(&path.to_string_lossy())),
+    let mut include = OsString::from("--include=");
+    include.push(restic::literal(path.as_os_str()));
+    let args: Vec<OsString> = vec![
+        "restore".into(),
+        id.into(),
+        format!("--target={}", work.display()).into(),
+        include,
     ];
     let quiet = if events { Shown::Events } else { Shown::Errors };
     let ran = work::run(&restic, &args, quiet, &mut listener(events));
@@ -371,7 +375,7 @@ pub fn plain(args: &[&str]) -> ExitCode {
         Ok(restic) => restic,
         Err(why) => return refused(&why, false),
     };
-    let args: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
+    let args: Vec<OsString> = args.iter().map(OsString::from).collect();
     let ran = work::run(&restic, &args, Shown::Plain, &mut |_| {});
     if !ran.ok() {
         eprintln!("{}", ran.why(&restic.location));

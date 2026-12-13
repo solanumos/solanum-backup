@@ -102,6 +102,13 @@ fn walk(screen: &mut Screen, restic: &Restic, backup: &Backup, folder: &Path) {
 
 fn put(screen: &mut Screen, backup: &Backup, path: &Path, copy: bool) {
     let shown = path.to_string_lossy();
+    if shown.contains('\u{fffd}') {
+        screen.notice(&t(
+            "restic can't show this name as it is, so it can't be put back from here: put back the folder it's in",
+            &[],
+        ));
+        return;
+    }
     let mut args = vec!["restore-path", &backup.id, &shown];
     if copy {
         args.push("--copy");

@@ -95,7 +95,7 @@ fn put_back(path: &Path, before: Option<Vec<u8>>) {
 
 fn create(restic: &Restic, plain: bool) -> Result<(), String> {
     if plain {
-        let mut command = restic.command(&["init".to_string()]);
+        let mut command = restic.command(&["init".into()]);
         let status = command
             .stdin(Stdio::null())
             .status()
