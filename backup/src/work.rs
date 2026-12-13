@@ -120,14 +120,24 @@ fn signal(pid: u32, group: bool, signal: libc::c_int) {
 }
 
 pub fn run(restic: &Restic, args: &[OsString], shown: Shown, heard: &mut dyn FnMut(Said)) -> Ran {
-    let ran = once(restic, args, shown, heard);
+    let mut held = Vec::new();
+    let ran = once(restic, args, shown, heard, Some(&mut held));
     if ran.stopped || ran.code != Some(restic::LOCKED) || !restic.unlock() {
+        for line in held {
+            eprintln!("{line}");
+        }
         return ran;
     }
-    once(restic, args, shown, heard)
+    once(restic, args, shown, heard, None)
 }
 
-fn once(restic: &Restic, args: &[OsString], shown: Shown, heard: &mut dyn FnMut(Said)) -> Ran {
+fn once(
+    restic: &Restic,
+    args: &[OsString],
+    shown: Shown,
+    heard: &mut dyn FnMut(Said),
+    mut held: Option<&mut Vec<String>>,
+) -> Ran {
     catch();
     let events = shown == Shown::Events;
     let mut all = Vec::new();
@@ -175,7 +185,10 @@ fn once(restic: &Restic, args: &[OsString], shown: Shown, heard: &mut dyn FnMut(
             },
             Ok(Line::Err(line)) => {
                 if !events {
-                    eprintln!("{line}");
+                    match held.as_deref_mut() {
+                        Some(held) => held.push(line.clone()),
+                        None => eprintln!("{line}"),
+                    }
                 }
                 let said = progress::said(&line);
                 if matches!(said, Said::Problem { .. }) {
