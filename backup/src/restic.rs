@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::ffi::OsString;
 use std::io;
 use std::path::Path;
@@ -220,7 +221,7 @@ pub fn backups(data: &[u8]) -> Result<Vec<Backup>, String> {
     let Ok(Value::Array(found)) = serde_json::from_slice::<Value>(data) else {
         return Err(t("restic's list of backups can't be read", &[]));
     };
-    let mut backups: Vec<Backup> = found
+    let mut backups: Vec<(u32, Backup)> = found
         .iter()
         .filter_map(|each| {
             let id = each
@@ -228,7 +229,7 @@ pub fn backups(data: &[u8]) -> Result<Vec<Backup>, String> {
                 .or_else(|| each.get("id"))?
                 .as_str()?
                 .to_string();
-            let at = time::parse(each.get("time")?.as_str()?)?;
+            let (at, nanos) = time::precise(each.get("time")?.as_str()?)?;
             let paths = match each.get("paths") {
                 Some(Value::Array(paths)) => paths
                     .iter()
@@ -236,11 +237,11 @@ pub fn backups(data: &[u8]) -> Result<Vec<Backup>, String> {
                     .collect(),
                 _ => Vec::new(),
             };
-            Some(Backup { id, at, paths })
+            Some((nanos, Backup { id, at, paths }))
         })
         .collect();
-    backups.sort_by(|first, second| second.at.cmp(&first.at));
-    Ok(backups)
+    backups.sort_by_key(|(nanos, backup)| Reverse((backup.at, *nanos)));
+    Ok(backups.into_iter().map(|(_, backup)| backup).collect())
 }
 
 pub fn entries(output: &str, folder: &Path) -> Vec<Entry> {

@@ -1,4 +1,5 @@
 use std::fs;
+use std::iter;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -72,6 +73,10 @@ fn digits(text: &str, from: usize, to: usize) -> Option<i64> {
 }
 
 pub fn parse(text: &str) -> Option<i64> {
+    precise(text).map(|(at, _)| at)
+}
+
+pub fn precise(text: &str) -> Option<(i64, u32)> {
     let text = text.trim();
     let bytes = text.as_bytes();
     if bytes.len() < 20
@@ -94,8 +99,15 @@ pub fn parse(text: &str) -> Option<i64> {
         digits(text, 17, 19)?,
     );
     let mut rest = text.get(19..)?;
+    let mut nanos = 0;
     if let Some(fraction) = rest.strip_prefix('.') {
         let count = fraction.bytes().take_while(u8::is_ascii_digit).count();
+        nanos = fraction
+            .bytes()
+            .take(count.min(9))
+            .chain(iter::repeat(b'0'))
+            .take(9)
+            .fold(0, |sum, digit| sum * 10 + u32::from(digit - b'0'));
         rest = &fraction[count..];
     }
     let offset = match rest {
@@ -117,7 +129,10 @@ pub fn parse(text: &str) -> Option<i64> {
         && hour < 24
         && minute < 60
         && second <= 60;
-    fits.then(|| days(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset)
+    fits.then(|| {
+        let at = days(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second - offset;
+        (at, nanos)
+    })
 }
 
 fn month(parts: &libc::tm, names: &[&str; 12]) -> String {
