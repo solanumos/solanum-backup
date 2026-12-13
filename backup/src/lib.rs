@@ -5,4 +5,5 @@ pub mod put;
 pub mod restic;
 pub mod settings;
 pub mod time;
+pub mod units;
 pub mod work;
