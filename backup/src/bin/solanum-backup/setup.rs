@@ -5,7 +5,9 @@ use std::process::ExitCode;
 use solanum_backup::location::{self, Prompt};
 use solanum_backup::restic::Restic;
 use solanum_backup::{files, setup};
+use solanum_common::events::{Ending, Kind};
 use solanum_common::paths;
+use solanum_common::privilege::{self, DISMISSED, NOT_ALLOWED};
 use solanum_common::words::t;
 
 use crate::jobs;
@@ -70,4 +72,46 @@ pub fn keys() -> ExitCode {
         }
         Err(why) => jobs::refused(&why, false),
     }
+}
+
+pub fn why(ending: &Ending) -> String {
+    match ending.code {
+        Some(DISMISSED) => t("The administrator's password was dismissed", &[]),
+        Some(NOT_ALLOWED) => t("An administrator's password wasn't given", &[]),
+        _ if !ending.errors.trim().is_empty() => ending.errors.trim().to_string(),
+        _ => ending.to_string(),
+    }
+}
+
+pub fn password() -> ExitCode {
+    let mut events = match privilege::root("backup").verb("password", &[]).run() {
+        Ok(events) => events,
+        Err(error) => {
+            return jobs::refused(&t("Can't start backup-helper: %s", &[&error]), false);
+        }
+    };
+    let mut told = false;
+    for event in events.by_ref() {
+        match event.kind {
+            Kind::Ok | Kind::Note | Kind::Text => println!("{}", event.text),
+            Kind::Fail | Kind::Warn => {
+                eprintln!("{}", event.text);
+                told |= event.kind == Kind::Fail;
+            }
+            _ => {}
+        }
+    }
+    let ending = events.end();
+    if ending.ok() {
+        return ExitCode::SUCCESS;
+    }
+    if !told {
+        eprintln!("{}", why(&ending));
+    }
+    let code = ending
+        .code
+        .and_then(|code| u8::try_from(code).ok())
+        .filter(|code| *code != 0)
+        .unwrap_or(1);
+    ExitCode::from(code)
 }

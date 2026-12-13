@@ -12,6 +12,7 @@ const OPTIONS: [&str; 4] = ["--json", "--events", "--copy", "--help"];
 const USAGE: &str = "usage: solanum-backup init LOCATION        set up where backups go: a folder, a USB drive, s3:, b2: or rclone:
        solanum-backup run [--events]       back up your home folder now
        solanum-backup keys                 type the keys for an s3: or b2: location again
+       solanum-backup password             show the backup password, after an administrator's password
 
 Your settings are in ~/.config/solanum/backup: backup.conf, the password, which only
 you can read, the keys of a cloud location and excludes, your own patterns to leave out.
@@ -76,6 +77,7 @@ fn main() -> ExitCode {
         ["init", location] => setup::init(location),
         ["run"] => jobs::run(events),
         ["keys"] => setup::keys(),
+        ["password"] => setup::password(),
         _ => usage(),
     }
 }
