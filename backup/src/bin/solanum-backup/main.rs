@@ -1,4 +1,5 @@
 mod jobs;
+mod setup;
 
 use std::env;
 use std::io;
@@ -8,7 +9,9 @@ use solanum_common::words::{self, t};
 use solanum_common::{log, run};
 
 const OPTIONS: [&str; 4] = ["--json", "--events", "--copy", "--help"];
-const USAGE: &str = "usage: solanum-backup run [--events]       back up your home folder now
+const USAGE: &str = "usage: solanum-backup init LOCATION        set up where backups go: a folder, a USB drive, s3:, b2: or rclone:
+       solanum-backup run [--events]       back up your home folder now
+       solanum-backup keys                 type the keys for an s3: or b2: location again
 
 Your settings are in ~/.config/solanum/backup: backup.conf, the password, which only
 you can read, the keys of a cloud location and excludes, your own patterns to leave out.
@@ -70,7 +73,9 @@ fn main() -> ExitCode {
     }
     match words[..] {
         [] if options.is_empty() => none(),
+        ["init", location] => setup::init(location),
         ["run"] => jobs::run(events),
+        ["keys"] => setup::keys(),
         _ => usage(),
     }
 }
