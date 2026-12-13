@@ -12,6 +12,7 @@ use solanum_common::words::t;
 use crate::files;
 use crate::location::{self, Prompt};
 use crate::restic::{self, Restic};
+use crate::schedule;
 use crate::settings::Settings;
 
 pub struct Made {
@@ -138,7 +139,15 @@ pub fn set_up(location: &str, ask: &mut Ask, plain: bool) -> Result<Made, String
         create(&restic, plain).map(|()| true)
     })();
     match set {
-        Ok(created) => Ok(Made { password, created }),
+        Ok(created) => {
+            if before.as_deref() != Some(location) && schedule::usb_on() {
+                schedule::usb(false)?;
+                if location::drive(location).is_some() {
+                    schedule::usb(true)?;
+                }
+            }
+            Ok(Made { password, created })
+        }
         Err(why) => {
             let _ = settings.set("location", before.as_deref().unwrap_or(""));
             put_back(&files::keys(), keys_before);

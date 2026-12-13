@@ -173,6 +173,7 @@ pub fn usb(on: bool) -> Result<String, String> {
         ));
     };
     let unit = units::mount_unit(&mount)?;
+    let _ = units::systemctl(&["disable", USB]);
     units::write(USB, &units::usb(&unit, &units::program())).map_err(|error| error.to_string())?;
     units::systemctl(&["daemon-reload"])?;
     units::systemctl(&["enable", USB])?;
