@@ -20,6 +20,10 @@ const USAGE: &str = "usage: solanum-backup init LOCATION        set up where bac
        solanum-backup restore-path ID PATH [--copy] [--events]
                                            put a file or folder of your home back as it was, keeping
                                            what's there now beside it, or put it back as a copy
+       solanum-backup check                read the backups through, to find damage
+       solanum-backup prune                keep the backups keep names, drop the rest
+       solanum-backup keep [DAILY WEEKLY MONTHLY]
+                                           show or set how many daily, weekly and monthly backups prune keeps
        solanum-backup status --json        where backups go, the last one and when they run
        solanum-backup keys                 type the keys for an s3: or b2: location again
        solanum-backup password             show the backup password, after an administrator's password
@@ -91,6 +95,10 @@ fn main() -> ExitCode {
         ["status"] if json => show::status(),
         ["restore", id, folder] => jobs::restore(id, folder, events),
         ["restore-path", id, path] => jobs::put_back(id, path, copy, events),
+        ["check"] => jobs::plain(&["check"]),
+        ["prune"] => jobs::prune(),
+        ["keep"] => show::kept(),
+        ["keep", ref counts @ ..] => show::keep(counts),
         ["keys"] => setup::keys(),
         ["password"] => setup::password(),
         _ => usage(),

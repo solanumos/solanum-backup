@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use solanum_backup::progress::{self, Said, size};
 use solanum_backup::restic::{self, Restic};
 use solanum_backup::work::{self, Ran, STOPPED, Shown};
-use solanum_backup::{files, location, put, schedule, time};
+use solanum_backup::{files, location, put, schedule, settings::Settings, time};
 use solanum_common::bus::Bus;
 use solanum_common::bus::logind::{Hold, Inhibitor, Logind};
 use solanum_common::events::{self, Event, Kind};
@@ -349,4 +349,18 @@ pub fn plain(args: &[&str]) -> ExitCode {
         eprintln!("{}", ran.why(&restic.location));
     }
     code(&ran, false)
+}
+
+pub fn prune() -> ExitCode {
+    let [daily, weekly, monthly] = Settings::read().kept().map(|count| count.to_string());
+    plain(&[
+        "forget",
+        "--keep-daily",
+        &daily,
+        "--keep-weekly",
+        &weekly,
+        "--keep-monthly",
+        &monthly,
+        "--prune",
+    ])
 }
