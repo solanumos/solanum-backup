@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use solanum_backup::progress::{self, Said, size};
 use solanum_backup::restic::{self, Restic};
 use solanum_backup::work::{self, Ran, STOPPED, Shown};
-use solanum_backup::{files, location, schedule, time};
+use solanum_backup::{files, location, put, schedule, time};
 use solanum_common::bus::Bus;
 use solanum_common::bus::logind::{Hold, Inhibitor, Logind};
 use solanum_common::events::{self, Event, Kind};
@@ -236,6 +236,106 @@ pub fn restore(id: &str, folder: &str, events: bool) -> ExitCode {
         eprintln!("{text}");
     }
     code(&ran, events)
+}
+
+pub fn put_back(id: &str, path: &str, copy: bool, events: bool) -> ExitCode {
+    let home = paths::home();
+    let asked = Path::new(path);
+    if !restic::snapshot(id) {
+        return refused(&t("%s isn't the ID of a backup", &[&id]), events);
+    }
+    if !asked.is_absolute() || !location::inside(asked, &home) {
+        return refused(
+            &t("%s isn't a file or folder in your home folder", &[&path]),
+            events,
+        );
+    }
+    let restic = match Restic::open() {
+        Ok(restic) => restic,
+        Err(why) => return refused(&why, events),
+    };
+    let path = location::clean(asked);
+    if events {
+        let busy = t("Putting back %s", &[&path.display()]);
+        events::send(&Event::new(Kind::Busy, &busy));
+    }
+    let work = match put::workspace(&home) {
+        Ok(work) => work,
+        Err(error) => {
+            return refused(
+                &t(
+                    "A folder to put it back through couldn't be made: %s",
+                    &[&error],
+                ),
+                events,
+            );
+        }
+    };
+    let args = vec![
+        "restore".to_string(),
+        id.to_string(),
+        format!("--target={}", work.display()),
+        format!("--include={}", restic::literal(&path.to_string_lossy())),
+    ];
+    let quiet = if events { Shown::Events } else { Shown::Errors };
+    let ran = work::run(&restic, &args, quiet, &mut listener(events));
+    if !ran.ok() || ran.problems > 0 {
+        put::clear(&work);
+        let (text, status) = if ran.stopped {
+            (t("Putting it back was stopped", &[]), "SKIP")
+        } else if ran.ok() {
+            (
+                t(
+                    "%s couldn't be put back whole, so nothing changed",
+                    &[&path.display()],
+                ),
+                "FAIL",
+            )
+        } else {
+            (ran.why(&restic.location), "FAIL")
+        };
+        if events {
+            result(&text, &["", ""], status);
+        } else {
+            eprintln!("{text}");
+        }
+        if ran.ok() {
+            return ExitCode::FAILURE;
+        }
+        return code(&ran, events);
+    }
+    let source = work.join(path.strip_prefix("/").unwrap_or(&path));
+    let when = restic.when(id);
+    let placed = put::place(&source, &path, &when, copy);
+    put::clear(&work);
+    let placed = match placed {
+        Ok(placed) => placed,
+        Err(why) => return refused(&why, events),
+    };
+    let aside = placed
+        .aside
+        .as_ref()
+        .map(|aside| aside.display().to_string())
+        .unwrap_or_default();
+    let text = if copy {
+        t(
+            "%s from %s is back beside it, as %s",
+            &[&path.display(), &when, &placed.path.display()],
+        )
+    } else if aside.is_empty() {
+        t("%s is back as it was on %s", &[&path.display(), &when])
+    } else {
+        t(
+            "%s is back as it was on %s, and what was there is now %s",
+            &[&path.display(), &when, &aside],
+        )
+    };
+    if events {
+        result(&text, &[&placed.path.display().to_string(), &aside], "PASS");
+    } else {
+        println!("{text}");
+    }
+    ExitCode::SUCCESS
 }
 
 pub fn plain(args: &[&str]) -> ExitCode {

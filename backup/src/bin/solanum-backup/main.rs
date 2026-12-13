@@ -17,6 +17,9 @@ const USAGE: &str = "usage: solanum-backup init LOCATION        set up where bac
                                            what a folder held in a backup
        solanum-backup restore ID FOLDER [--events]
                                            put a whole backup into a folder
+       solanum-backup restore-path ID PATH [--copy] [--events]
+                                           put a file or folder of your home back as it was, keeping
+                                           what's there now beside it, or put it back as a copy
        solanum-backup status --json        where backups go, the last one and when they run
        solanum-backup keys                 type the keys for an s3: or b2: location again
        solanum-backup password             show the backup password, after an administrator's password
@@ -87,6 +90,7 @@ fn main() -> ExitCode {
         ["files", id, folder] if json => show::files(id, folder),
         ["status"] if json => show::status(),
         ["restore", id, folder] => jobs::restore(id, folder, events),
+        ["restore-path", id, path] => jobs::put_back(id, path, copy, events),
         ["keys"] => setup::keys(),
         ["password"] => setup::password(),
         _ => usage(),
