@@ -119,6 +119,14 @@ fn signal(pid: u32, group: bool, signal: libc::c_int) {
 }
 
 pub fn run(restic: &Restic, args: &[String], shown: Shown, heard: &mut dyn FnMut(Said)) -> Ran {
+    let ran = once(restic, args, shown, heard);
+    if ran.stopped || ran.code != Some(restic::LOCKED) || !restic.unlock() {
+        return ran;
+    }
+    once(restic, args, shown, heard)
+}
+
+fn once(restic: &Restic, args: &[String], shown: Shown, heard: &mut dyn FnMut(Said)) -> Ran {
     catch();
     let events = shown == Shown::Events;
     let mut all = Vec::new();

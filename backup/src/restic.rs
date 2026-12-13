@@ -182,6 +182,11 @@ impl Restic {
             .is_ok_and(|output| output.ok())
     }
 
+    pub fn unlock(&self) -> bool {
+        self.capture(PROBE, &["unlock"])
+            .is_ok_and(|output| output.ok())
+    }
+
     fn read(&self, args: &[&str]) -> Result<Vec<u8>, String> {
         let output = self
             .capture(SLOW, args)
