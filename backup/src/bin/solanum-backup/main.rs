@@ -1,4 +1,5 @@
 mod jobs;
+mod screen;
 mod setup;
 mod show;
 mod timer;
@@ -8,10 +9,11 @@ use std::io;
 use std::process::ExitCode;
 
 use solanum_common::words::{self, t};
-use solanum_common::{log, run};
+use solanum_common::{log, run, tui};
 
-const OPTIONS: [&str; 4] = ["--json", "--events", "--copy", "--help"];
-const USAGE: &str = "usage: solanum-backup init LOCATION        set up where backups go: a folder, a USB drive, s3:, b2: or rclone:
+const OPTIONS: [&str; 5] = ["--json", "--events", "--copy", "--tui", "--help"];
+const USAGE: &str = "usage: solanum-backup [--tui]
+       solanum-backup init LOCATION        set up where backups go: a folder, a USB drive, s3:, b2: or rclone:
        solanum-backup run [--events]       back up your home folder now
        solanum-backup list [--json]        the backups, newest first
        solanum-backup files ID FOLDER --json
@@ -54,6 +56,9 @@ fn none() -> ExitCode {
             Err(_) => {}
         }
     }
+    if tui::usable() {
+        return screen::open();
+    }
     usage()
 }
 
@@ -83,6 +88,12 @@ fn main() -> ExitCode {
     if has("--help") {
         println!("{}", t(USAGE, &[]));
         return ExitCode::SUCCESS;
+    }
+    if has("--tui") {
+        return match (words.is_empty(), options.len()) {
+            (true, 1) => screen::open(),
+            _ => usage(),
+        };
     }
     let first = words.first().copied().unwrap_or("");
     let (json, events, copy) = (has("--json"), has("--events"), has("--copy"));
