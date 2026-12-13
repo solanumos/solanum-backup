@@ -189,6 +189,16 @@ fn live(folder: &Path) -> bool {
     }
 }
 
+fn unrestored(ran: &Ran, location: &str, folder: &Path) -> String {
+    if restic::full(&ran.errors) {
+        return t(
+            "There's no room left in %s: free some room there, then try again",
+            &[&folder.display()],
+        );
+    }
+    ran.why(location)
+}
+
 fn restored(ran: &Ran) -> (u64, u64) {
     let summary = ran.summary.as_ref();
     (
@@ -229,7 +239,7 @@ pub fn restore(id: &str, folder: &str, events: bool) -> ExitCode {
     let (text, status) = if ran.stopped {
         (t("Putting the backup back was stopped", &[]), "SKIP")
     } else if !ran.ok() {
-        (ran.why(&restic.location), "FAIL")
+        (unrestored(&ran, &restic.location, &folder), "FAIL")
     } else if ran.problems > 0 {
         (
             t(
@@ -310,7 +320,7 @@ pub fn put_back(id: &str, path: &str, copy: bool, events: bool) -> ExitCode {
                 "FAIL",
             )
         } else {
-            (ran.why(&restic.location), "FAIL")
+            (unrestored(&ran, &restic.location, &home), "FAIL")
         };
         if events {
             result(&text, &["", ""], status);
