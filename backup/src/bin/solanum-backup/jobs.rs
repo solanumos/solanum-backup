@@ -1,0 +1,170 @@
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value};
+use solanum_backup::progress::{self, Said, size};
+use solanum_backup::restic::{self, Restic};
+use solanum_backup::work::{self, Ran, STOPPED, Shown};
+use solanum_backup::{files, location, schedule, time};
+use solanum_common::bus::Bus;
+use solanum_common::bus::logind::{Hold, Inhibitor, Logind};
+use solanum_common::events::{self, Event, Kind};
+use solanum_common::paths;
+use solanum_common::words::t;
+
+const EVERY: Duration = Duration::from_millis(250);
+
+fn result(text: &str, items: &[&str], status: &str) {
+    let mut all = items.to_vec();
+    all.push(status);
+    events::send(&Event::new(Kind::Result, text).with(&all));
+}
+
+pub fn refused(why: &str, events: bool) -> ExitCode {
+    if events {
+        result(why, &[], "FAIL");
+    } else {
+        eprintln!("{why}");
+    }
+    ExitCode::FAILURE
+}
+
+fn shown(events: bool) -> Shown {
+    if events { Shown::Events } else { Shown::Plain }
+}
+
+fn listener(events: bool) -> impl FnMut(Said) {
+    let mut sent: Option<Instant> = None;
+    move |said| {
+        if !events {
+            return;
+        }
+        match said {
+            Said::Status(status) => {
+                if sent.is_some_and(|at| at.elapsed() < EVERY) {
+                    return;
+                }
+                sent = Some(Instant::now());
+                let items = status.items();
+                let items: Vec<&str> = items.iter().map(String::as_str).collect();
+                let event = Event::progress(&status.text(), status.permille(), 1000).with(&items);
+                events::send(&event);
+            }
+            Said::Problem { item, text } => {
+                let said = if item.is_empty() {
+                    text
+                } else {
+                    t("%s couldn't be read: %s", &[&item, &text])
+                };
+                events::send(&Event::new(Kind::Warn, &said).with(&[&item]));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn code(ran: &Ran, events: bool) -> ExitCode {
+    if ran.stopped {
+        return ExitCode::from(STOPPED);
+    }
+    match ran.code {
+        Some(0) => ExitCode::SUCCESS,
+        Some(restic::UNREADABLE) if events => ExitCode::SUCCESS,
+        Some(code @ 1..=255) => ExitCode::from(code as u8),
+        _ => ExitCode::FAILURE,
+    }
+}
+
+fn number(summary: Option<&Map<String, Value>>, key: &str) -> u64 {
+    summary
+        .map(|summary| progress::number(summary, key))
+        .unwrap_or(0)
+}
+
+fn awake() -> Option<Inhibitor> {
+    let bus = Bus::system().ok()?;
+    let why = t("A backup is running", &[]);
+    Logind::new(&bus)
+        .inhibit(&[Hold::Sleep], "solanum-backup", &why)
+        .ok()
+}
+
+pub fn backup(restic: &Restic, events: bool) -> Ran {
+    let home = paths::home();
+    let mut args: Vec<String> = vec![
+        "backup".into(),
+        home.to_string_lossy().into_owned(),
+        "--exclude-caches".into(),
+    ];
+    for file in [files::shipped_excludes(), files::excludes()] {
+        if file.is_file() {
+            args.push(format!("--exclude-file={}", file.display()));
+        }
+    }
+    if let Some(inside) = location::in_home(&restic.location, &home) {
+        args.push(format!(
+            "--exclude={}",
+            restic::literal(&inside.to_string_lossy())
+        ));
+    }
+    if events {
+        events::send(&Event::new(
+            Kind::Busy,
+            &t("Backing up your home folder", &[]),
+        ));
+    }
+    let _awake = awake();
+    let began = time::now();
+    let ran = work::run(restic, &args, shown(events), &mut listener(events));
+    if ran.ok() {
+        schedule::note("last", began);
+    }
+    ran
+}
+
+pub fn run(events: bool) -> ExitCode {
+    let restic = match Restic::open() {
+        Ok(restic) => restic,
+        Err(why) => return refused(&why, events),
+    };
+    let ran = backup(&restic, events);
+    let summary = ran.summary.as_ref();
+    let files = number(summary, "total_files_processed");
+    let bytes = number(summary, "total_bytes_processed");
+    let added = number(summary, "data_added");
+    let id = summary
+        .and_then(|summary| summary.get("snapshot_id"))
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let seconds = summary
+        .and_then(|summary| summary.get("total_duration"))
+        .and_then(Value::as_f64)
+        .map(|seconds| format!("{seconds:.0}"))
+        .unwrap_or_default();
+    let (text, status) = if ran.stopped {
+        (t("The backup was stopped", &[]), "SKIP")
+    } else if !ran.ok() {
+        (ran.why(&restic.location), "FAIL")
+    } else if ran.code == Some(restic::UNREADABLE) {
+        let count = ran.problems.max(1);
+        (
+            t("Backed up, but %d files couldn't be read", &[&count]),
+            "WARN",
+        )
+    } else {
+        (
+            t(
+                "Backed up %d files, %s, %s of it new",
+                &[&files, &size(bytes), &size(added)],
+            ),
+            "PASS",
+        )
+    };
+    if events {
+        let (files, bytes, added) = (files.to_string(), bytes.to_string(), added.to_string());
+        result(&text, &[id, &files, &bytes, &added, &seconds], status);
+    } else if status != "PASS" {
+        eprintln!("{text}");
+    }
+    code(&ran, events)
+}

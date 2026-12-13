@@ -1,0 +1,76 @@
+mod jobs;
+
+use std::env;
+use std::io;
+use std::process::ExitCode;
+
+use solanum_common::words::{self, t};
+use solanum_common::{log, run};
+
+const OPTIONS: [&str; 4] = ["--json", "--events", "--copy", "--help"];
+const USAGE: &str = "usage: solanum-backup run [--events]       back up your home folder now
+
+Your settings are in ~/.config/solanum/backup: backup.conf, the password, which only
+you can read, the keys of a cloud location and excludes, your own patterns to leave out.
+Keep a copy of the password somewhere safe: without it the backups can't be read.";
+
+pub fn usage() -> ExitCode {
+    eprintln!("{}", t(USAGE, &[]));
+    ExitCode::from(2)
+}
+
+fn none() -> ExitCode {
+    if env::var_os("WAYLAND_DISPLAY").is_some() {
+        match run::detach("solanum-settings", &["open", "backup"]) {
+            Ok(()) => return ExitCode::SUCCESS,
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+            Err(_) => {}
+        }
+    }
+    usage()
+}
+
+fn main() -> ExitCode {
+    log::start("solanum-backup");
+    words::start("solanum-backup");
+    let (mut words, mut options, mut ended) = (Vec::new(), Vec::new(), false);
+    for arg in env::args().skip(1) {
+        if ended {
+            words.push(arg);
+        } else if arg == "--" {
+            ended = true;
+        } else if arg == "-h" {
+            options.push("--help".to_string());
+        } else if arg.starts_with('-') && arg.len() > 1 {
+            if !OPTIONS.contains(&arg.as_str()) {
+                eprintln!("{}", t("solanum-backup has no option %s", &[&arg]));
+                return usage();
+            }
+            options.push(arg);
+        } else {
+            words.push(arg);
+        }
+    }
+    let has = |name: &str| options.iter().any(|option| option == name);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    if has("--help") {
+        println!("{}", t(USAGE, &[]));
+        return ExitCode::SUCCESS;
+    }
+    let first = words.first().copied().unwrap_or("");
+    let (json, events, copy) = (has("--json"), has("--events"), has("--copy"));
+    let wrong = (json && !matches!(first, "list" | "status" | "files"))
+        || (events && !matches!(first, "run" | "restore" | "restore-path"))
+        || (copy && first != "restore-path");
+    if wrong {
+        return usage();
+    }
+    match words[..] {
+        [] if options.is_empty() => none(),
+        ["run"] => jobs::run(events),
+        _ => usage(),
+    }
+}
