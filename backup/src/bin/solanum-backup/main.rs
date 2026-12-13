@@ -1,6 +1,7 @@
 mod jobs;
 mod setup;
 mod show;
+mod timer;
 
 use std::env;
 use std::io;
@@ -25,6 +26,10 @@ const USAGE: &str = "usage: solanum-backup init LOCATION        set up where bac
        solanum-backup prune                keep the backups keep names, drop the rest
        solanum-backup keep [DAILY WEEKLY MONTHLY]
                                            show or set how many daily, weekly and monthly backups prune keeps
+       solanum-backup schedule daily|hourly|off
+                                           back up by itself, while on the charger unless battery is on
+       solanum-backup battery on|off       back up by itself on battery too
+       solanum-backup usb on|off           back up by itself when the backup drive is plugged in
        solanum-backup status --json        where backups go, the last one and when they run
        solanum-backup keys                 type the keys for an s3: or b2: location again
        solanum-backup password             show the backup password, after an administrator's password
@@ -101,6 +106,10 @@ fn main() -> ExitCode {
         ["prune"] => jobs::prune(),
         ["keep"] => show::kept(),
         ["keep", ref counts @ ..] => show::keep(counts),
+        ["schedule", every] => timer::every(every),
+        ["battery", word] => timer::battery(word),
+        ["usb", word] => timer::usb(word),
+        ["scheduled"] => timer::scheduled(),
         ["keys"] => setup::keys(),
         ["password"] => setup::password(),
         _ => usage(),
