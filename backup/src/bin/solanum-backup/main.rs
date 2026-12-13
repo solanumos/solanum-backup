@@ -47,7 +47,7 @@ pub fn usage() -> ExitCode {
 
 fn none() -> ExitCode {
     if env::var_os("WAYLAND_DISPLAY").is_some() {
-        match run::detach("solanum-settings", &["open", "backup"]) {
+        match run::detach("solanum-settings", &["open", "backups"]) {
             Ok(()) => return ExitCode::SUCCESS,
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
                 eprintln!("{error}");
