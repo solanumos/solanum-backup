@@ -6,6 +6,7 @@ use std::path::Path;
 use std::process::Stdio;
 
 use solanum_common::fs as safe;
+use solanum_common::paths;
 use solanum_common::words::t;
 
 use crate::files;
@@ -38,6 +39,14 @@ pub fn fits(location: &str) -> Result<(), String> {
         return Err(t("%s isn't a backup location", &[&location]));
     }
     Ok(())
+}
+
+fn holds_home(location: &str) -> bool {
+    let Some(path) = location::path(location).map(Path::new) else {
+        return false;
+    };
+    let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| location::clean(path));
+    path.is_absolute() && real(&paths::home()).starts_with(real(path))
 }
 
 pub fn ask_keys(location: &str, ask: &mut Ask) -> Result<bool, String> {
@@ -106,6 +115,12 @@ fn create(restic: &Restic, plain: bool) -> Result<(), String> {
 
 pub fn set_up(location: &str, ask: &mut Ask, plain: bool) -> Result<Made, String> {
     fits(location)?;
+    if holds_home(location) {
+        return Err(t(
+            "Backups can't go in %s: it's your home folder, or holds it, and that's what they back up",
+            &[&location],
+        ));
+    }
     let mut settings = Settings::read();
     let before = settings.location();
     let keys_before = fs::read(files::keys()).ok();
