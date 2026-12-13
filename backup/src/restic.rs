@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::Path;
@@ -193,8 +194,32 @@ impl Restic {
     }
 
     pub fn unlock(&self) -> bool {
-        self.capture(PROBE, &["unlock"])
-            .is_ok_and(|output| output.ok())
+        !self.held_by_another_program()
+            && self
+                .capture(PROBE, &["unlock"])
+                .is_ok_and(|output| output.ok())
+    }
+
+    fn held_by_another_program(&self) -> bool {
+        let listed = match self.capture(PROBE, &["list", "locks", "--no-lock"]) {
+            Ok(output) if output.ok() => output.stdout,
+            _ => return true,
+        };
+        let host = fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
+        let ids = String::from_utf8_lossy(&listed);
+        ids.split_whitespace()
+            .any(|id| self.names_another_program(id, host.trim()))
+    }
+
+    fn names_another_program(&self, id: &str, host: &str) -> bool {
+        let Ok(output) = self.capture(PROBE, &["cat", "lock", id, "--no-lock"]) else {
+            return false;
+        };
+        let Ok(lock) = serde_json::from_slice::<Value>(&output.stdout) else {
+            return false;
+        };
+        let pid = lock.get("pid").and_then(Value::as_u64);
+        lock.get("hostname").and_then(Value::as_str) == Some(host) && pid.is_some_and(not_restic)
     }
 
     fn read(&self, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -230,6 +255,10 @@ impl Restic {
             None => t("backup %s", &[&id]),
         }
     }
+}
+
+fn not_restic(pid: u64) -> bool {
+    fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|name| name.trim_end() != "restic")
 }
 
 pub fn backups(data: &[u8]) -> Result<Vec<Backup>, String> {
