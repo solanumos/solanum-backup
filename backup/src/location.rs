@@ -1,0 +1,143 @@
+use std::path::{Component, Path, PathBuf};
+
+const REMOTE: [&str; 9] = [
+    "sftp:", "rest:", "s3:", "b2:", "azure:", "gs:", "swift:", "rclone:", "opendal:",
+];
+const ALLOWED: [&str; 4] = [
+    "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY",
+    "B2_ACCOUNT_ID",
+    "B2_ACCOUNT_KEY",
+];
+const S3: [Prompt; 2] = [
+    Prompt {
+        name: "AWS_ACCESS_KEY_ID",
+        label: "Access key ID",
+    },
+    Prompt {
+        name: "AWS_SECRET_ACCESS_KEY",
+        label: "Secret access key",
+    },
+];
+const B2: [Prompt; 2] = [
+    Prompt {
+        name: "B2_ACCOUNT_ID",
+        label: "Account ID",
+    },
+    Prompt {
+        name: "B2_ACCOUNT_KEY",
+        label: "Application key",
+    },
+];
+
+pub struct Prompt {
+    pub name: &'static str,
+    pub label: &'static str,
+}
+
+pub fn remote(location: &str) -> bool {
+    REMOTE.iter().any(|kind| location.starts_with(kind))
+}
+
+pub fn path(location: &str) -> Option<&str> {
+    if remote(location) {
+        return None;
+    }
+    Some(location.strip_prefix("local:").unwrap_or(location))
+}
+
+pub fn clean(path: &Path) -> PathBuf {
+    let mut kept = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::RootDir => kept.push("/"),
+            Component::ParentDir => {
+                kept.pop();
+            }
+            Component::Normal(name) => kept.push(name),
+            Component::CurDir | Component::Prefix(_) => {}
+        }
+    }
+    kept
+}
+
+pub fn absolute(location: &str, home: &Path, folder: &Path) -> String {
+    let Some(path) = path(location) else {
+        return location.to_string();
+    };
+    if path.is_empty() {
+        return location.to_string();
+    }
+    let prefix = if location.starts_with("local:") {
+        "local:"
+    } else {
+        ""
+    };
+    let full = if path == "~" {
+        home.to_path_buf()
+    } else if let Some(rest) = path.strip_prefix("~/") {
+        home.join(rest)
+    } else {
+        folder.join(path)
+    };
+    format!("{prefix}{}", clean(&full).display())
+}
+
+pub fn inside(path: &Path, home: &Path) -> bool {
+    let (path, home) = (clean(path), clean(home));
+    path.is_absolute() && path != home && path.starts_with(&home)
+}
+
+pub fn in_home(location: &str, home: &Path) -> Option<PathBuf> {
+    let path = Path::new(path(location)?);
+    if !path.is_absolute() {
+        return None;
+    }
+    let path = clean(path);
+    path.starts_with(clean(home)).then_some(path)
+}
+
+pub fn reachable(location: &str) -> bool {
+    path(location).is_none_or(|path| Path::new(path).is_dir())
+}
+
+pub fn drive(location: &str) -> Option<PathBuf> {
+    let path = path(location)?;
+    let rest = path.strip_prefix("/run").unwrap_or(path);
+    let rest = rest.strip_prefix("/media/")?;
+    let mut parts = rest.split('/');
+    let person = parts.next().filter(|part| !part.is_empty())?;
+    let name = parts.next().filter(|part| !part.is_empty())?;
+    let base = &path[..path.len() - rest.len()];
+    Some(PathBuf::from(format!("{base}{person}/{name}")))
+}
+
+pub fn prompts(location: &str) -> &'static [Prompt] {
+    if location.starts_with("s3:") {
+        &S3
+    } else if location.starts_with("b2:") {
+        &B2
+    } else {
+        &[]
+    }
+}
+
+pub fn keys(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let (name, value) = line.split_once('=')?;
+            ALLOWED
+                .contains(&name)
+                .then(|| (name.to_string(), value.to_string()))
+        })
+        .collect()
+}
+
+pub fn has_keys(text: &str, location: &str) -> bool {
+    let saved = keys(text);
+    prompts(location).iter().all(|prompt| {
+        saved
+            .iter()
+            .any(|(name, value)| name == prompt.name && !value.is_empty())
+    })
+}
