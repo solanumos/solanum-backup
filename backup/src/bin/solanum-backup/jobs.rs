@@ -1,4 +1,6 @@
 use std::env;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
@@ -180,6 +182,13 @@ fn target(folder: &str) -> PathBuf {
     location::clean(&here.join(path))
 }
 
+fn live(folder: &Path) -> bool {
+    match (fs::metadata(folder), fs::metadata("/")) {
+        (Ok(folder), Ok(root)) => (folder.dev(), folder.ino()) == (root.dev(), root.ino()),
+        _ => false,
+    }
+}
+
 fn restored(ran: &Ran) -> (u64, u64) {
     let summary = ran.summary.as_ref();
     (
@@ -197,6 +206,15 @@ pub fn restore(id: &str, folder: &str, events: bool) -> ExitCode {
         Err(why) => return refused(&why, events),
     };
     let folder = target(folder);
+    if live(&folder) {
+        return refused(
+            &t(
+                "Restoring into %s would write over the files the backup was made from: solanum-backup restore-path ID PATH puts a file or folder back and keeps what's there beside it",
+                &[&folder.display()],
+            ),
+            events,
+        );
+    }
     if events {
         let busy = t("Putting backup %s into %s", &[&id, &folder.display()]);
         events::send(&Event::new(Kind::Busy, &busy));
