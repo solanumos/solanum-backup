@@ -246,11 +246,9 @@ fn rows(kept: &Rc<Kept>) -> Vec<Row> {
     }
     rows.push(
         Row::button(&t("Backup password", &[]), &t("Show", &[])).on_change(|_, screen| {
-            match privilege::root("backup").verb("password", &[]).run() {
-                Ok(events) => {
-                    let _ = screen.follow(&t("The backup password", &[]), events);
-                }
-                Err(error) => screen.notice(&t("Can't start backup-helper: %s", &[&error])),
+            let root = privilege::root("backup").verb("password", &[]);
+            if let Err(error) = screen.follow_root(&t("The backup password", &[]), root) {
+                screen.notice(&t("Can't start backup-helper: %s", &[&error]));
             }
         }),
     );
