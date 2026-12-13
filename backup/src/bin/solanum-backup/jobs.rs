@@ -150,11 +150,15 @@ pub fn run(events: bool) -> ExitCode {
     } else if !ran.ok() {
         (ran.why(&restic.location), "FAIL")
     } else if ran.code == Some(restic::UNREADABLE) {
-        let count = ran.problems.max(1);
-        (
-            t("Backed up, but %d files couldn't be read", &[&count]),
-            "WARN",
-        )
+        let text = if events {
+            t(
+                "Backed up, but %d files couldn't be read",
+                &[&ran.problems.max(1)],
+            )
+        } else {
+            t("Backed up, but some files couldn't be read", &[])
+        };
+        (text, "WARN")
     } else {
         (
             t(
