@@ -1,3 +1,4 @@
+use std::fs;
 use std::path::{Component, Path, PathBuf};
 
 const REMOTE: [&str; 9] = [
@@ -93,8 +94,10 @@ pub fn in_home(location: &str, home: &Path) -> Option<PathBuf> {
     if !path.is_absolute() {
         return None;
     }
-    let path = clean(path);
-    path.starts_with(clean(home)).then_some(path)
+    let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| clean(path));
+    let inside = real(path);
+    let rest = inside.strip_prefix(real(home)).ok()?;
+    Some(clean(&home.join(rest)))
 }
 
 pub fn reachable(location: &str) -> bool {
