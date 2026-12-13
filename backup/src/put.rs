@@ -79,17 +79,21 @@ fn bring(source: &Path, target: &Path) -> io::Result<()> {
         Err(error) if error.raw_os_error() == Some(libc::EXDEV) => {}
         done => return done,
     }
+    let folder = workspace(target.parent().unwrap_or_else(|| Path::new("/")))?;
+    let copy = folder.join("copy");
     let copied = Command::new("cp")
         .args(["-a", "--reflink=auto", "-T", "--"])
         .arg(source)
-        .arg(target)
+        .arg(&copy)
         .stdin(Stdio::null())
-        .status()?;
-    if copied.success() {
-        return Ok(());
-    }
-    gone(target);
-    Err(io::Error::other(t("cp couldn't copy it across", &[])))
+        .status();
+    let done = match copied {
+        Ok(status) if status.success() => moved(&copy, target),
+        Ok(_) => Err(io::Error::other(t("cp couldn't copy it across", &[]))),
+        Err(error) => Err(error),
+    };
+    gone(&folder);
+    done
 }
 
 pub fn place(source: &Path, path: &Path, when: &str, copy: bool) -> Result<Placed, String> {
