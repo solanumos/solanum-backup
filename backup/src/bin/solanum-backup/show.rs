@@ -3,7 +3,9 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 use solanum_backup::restic::{self, Restic};
-use solanum_backup::{location, time};
+use solanum_backup::settings::Every;
+use solanum_backup::status::Status;
+use solanum_backup::{location, schedule, time};
 use solanum_common::words::t;
 
 use crate::jobs;
@@ -58,4 +60,19 @@ pub fn files(id: &str, folder: &str) -> ExitCode {
         }
         Err(why) => jobs::refused(&why, false),
     }
+}
+
+pub fn status() -> ExitCode {
+    let seen = Status::read();
+    let shown = json!({
+        "location": seen.location.unwrap_or_default(),
+        "schedule": seen.schedule.map_or("off", Every::word),
+        "usb": seen.usb,
+        "battery": seen.battery,
+        "last": seen.last.map(time::stamp).unwrap_or_default(),
+        "stale": seen.stale,
+        "charger": schedule::charger(),
+    });
+    println!("{shown}");
+    ExitCode::SUCCESS
 }

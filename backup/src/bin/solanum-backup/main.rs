@@ -15,6 +15,7 @@ const USAGE: &str = "usage: solanum-backup init LOCATION        set up where bac
        solanum-backup list [--json]        the backups, newest first
        solanum-backup files ID FOLDER --json
                                            what a folder held in a backup
+       solanum-backup status --json        where backups go, the last one and when they run
        solanum-backup keys                 type the keys for an s3: or b2: location again
        solanum-backup password             show the backup password, after an administrator's password
 
@@ -82,6 +83,7 @@ fn main() -> ExitCode {
         ["run"] => jobs::run(events),
         ["list"] => show::list(json),
         ["files", id, folder] if json => show::files(id, folder),
+        ["status"] if json => show::status(),
         ["keys"] => setup::keys(),
         ["password"] => setup::password(),
         _ => usage(),
