@@ -1,3 +1,5 @@
+use std::env;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -163,6 +165,73 @@ pub fn run(events: bool) -> ExitCode {
     if events {
         let (files, bytes, added) = (files.to_string(), bytes.to_string(), added.to_string());
         result(&text, &[id, &files, &bytes, &added, &seconds], status);
+    } else if status != "PASS" {
+        eprintln!("{text}");
+    }
+    code(&ran, events)
+}
+
+fn target(folder: &str) -> PathBuf {
+    let path = Path::new(folder);
+    if path.is_absolute() {
+        return location::clean(path);
+    }
+    let here = env::current_dir().unwrap_or_else(|_| paths::home());
+    location::clean(&here.join(path))
+}
+
+fn restored(ran: &Ran) -> (u64, u64) {
+    let summary = ran.summary.as_ref();
+    (
+        number(summary, "files_restored"),
+        number(summary, "bytes_restored"),
+    )
+}
+
+pub fn restore(id: &str, folder: &str, events: bool) -> ExitCode {
+    if !restic::snapshot(id) {
+        return refused(&t("%s isn't the ID of a backup", &[&id]), events);
+    }
+    let restic = match Restic::open() {
+        Ok(restic) => restic,
+        Err(why) => return refused(&why, events),
+    };
+    let folder = target(folder);
+    if events {
+        let busy = t("Putting backup %s into %s", &[&id, &folder.display()]);
+        events::send(&Event::new(Kind::Busy, &busy));
+    }
+    let args = vec![
+        "restore".to_string(),
+        id.to_string(),
+        format!("--target={}", folder.display()),
+    ];
+    let ran = work::run(&restic, &args, shown(events), &mut listener(events));
+    let (count, bytes) = restored(&ran);
+    let (text, status) = if ran.stopped {
+        (t("Putting the backup back was stopped", &[]), "SKIP")
+    } else if !ran.ok() {
+        (ran.why(&restic.location), "FAIL")
+    } else if ran.problems > 0 {
+        (
+            t(
+                "Put back, but %d files couldn't be written",
+                &[&ran.problems],
+            ),
+            "WARN",
+        )
+    } else {
+        (
+            t(
+                "Put back %d files, %s, into %s",
+                &[&count, &size(bytes), &folder.display()],
+            ),
+            "PASS",
+        )
+    };
+    if events {
+        let (count, bytes) = (count.to_string(), bytes.to_string());
+        result(&text, &[&count, &bytes], status);
     } else if status != "PASS" {
         eprintln!("{text}");
     }
