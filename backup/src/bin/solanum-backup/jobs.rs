@@ -364,3 +364,8 @@ pub fn prune() -> ExitCode {
         "--prune",
     ])
 }
+
+pub fn mount(folder: &str) -> ExitCode {
+    let folder = target(folder);
+    plain(&["mount", &folder.to_string_lossy()])
+}

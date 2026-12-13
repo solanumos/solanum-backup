@@ -20,6 +20,7 @@ const USAGE: &str = "usage: solanum-backup init LOCATION        set up where bac
        solanum-backup restore-path ID PATH [--copy] [--events]
                                            put a file or folder of your home back as it was, keeping
                                            what's there now beside it, or put it back as a copy
+       solanum-backup mount FOLDER         browse the backups as files
        solanum-backup check                read the backups through, to find damage
        solanum-backup prune                keep the backups keep names, drop the rest
        solanum-backup keep [DAILY WEEKLY MONTHLY]
@@ -95,6 +96,7 @@ fn main() -> ExitCode {
         ["status"] if json => show::status(),
         ["restore", id, folder] => jobs::restore(id, folder, events),
         ["restore-path", id, path] => jobs::put_back(id, path, copy, events),
+        ["mount", folder] => jobs::mount(folder),
         ["check"] => jobs::plain(&["check"]),
         ["prune"] => jobs::prune(),
         ["keep"] => show::kept(),
