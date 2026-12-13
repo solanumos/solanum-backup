@@ -103,6 +103,10 @@ pub fn why(code: Option<i32>, errors: &str, location: &str) -> String {
         );
     }
     match code {
+        Some(NO_REPOSITORY) if !location::reachable(location) => t(
+            "The backups at %s can't be reached: plug in the drive they're on",
+            &[&location],
+        ),
         Some(NO_REPOSITORY) => t(
             "There are no backups at %s yet: solanum-backup init %s sets them up",
             &[&location, &location],
