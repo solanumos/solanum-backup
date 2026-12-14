@@ -3,7 +3,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
@@ -161,7 +161,7 @@ impl Restic {
             ("RESTIC_REPOSITORY_FILE".into(), OsString::new()),
             ("RESTIC_PASSWORD_COMMAND".into(), OsString::new()),
             ("RESTIC_PASSWORD".into(), OsString::new()),
-            ("HOME".into(), paths::home().into()),
+            ("HOME".into(), location::real_home(&paths::home()).into()),
         ];
         for (name, value) in &self.keys {
             env.push((name.into(), value.into()));
@@ -244,16 +244,28 @@ impl Restic {
         Ok(entries(&String::from_utf8_lossy(&data), &folder))
     }
 
+    pub fn backup(&self, id: &str) -> Option<Backup> {
+        let data = self.read(&["snapshots", "--json", "--no-lock", id]).ok()?;
+        backups(&data).ok()?.into_iter().next()
+    }
+
     pub fn when(&self, id: &str) -> String {
-        let found = self
-            .read(&["snapshots", "--json", "--no-lock", id])
-            .ok()
-            .and_then(|data| backups(&data).ok())
-            .and_then(|found| found.into_iter().next());
-        match found {
+        match self.backup(id) {
             Some(backup) => time::when(backup.at),
             None => t("backup %s", &[&id]),
         }
+    }
+
+    pub fn backed(&self, id: &str, path: &Path) -> PathBuf {
+        let home = location::clean(&paths::home());
+        let saved = if location::linked(&home) {
+            self.backup(id)
+                .map(|backup| backup.paths)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        location::backed(path, &home, &saved)
     }
 }
 

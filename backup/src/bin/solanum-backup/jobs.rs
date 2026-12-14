@@ -95,7 +95,7 @@ fn awake() -> Option<Inhibitor> {
 }
 
 pub fn backup(restic: &Restic, events: bool) -> Ran {
-    let home = paths::home();
+    let home = location::real_home(&paths::home());
     let mut args: Vec<OsString> = vec![
         "backup".into(),
         home.clone().into_os_string(),
@@ -305,8 +305,9 @@ pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
             );
         }
     };
+    let backed = restic.backed(id, &path);
     let mut include = OsString::from("--include=");
-    include.push(restic::literal(path.as_os_str()));
+    include.push(restic::literal(backed.as_os_str()));
     let args: Vec<OsString> = vec![
         "restore".into(),
         id.into(),
@@ -340,7 +341,7 @@ pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
         }
         return code(&ran, events);
     }
-    let source = work.join(path.strip_prefix("/").unwrap_or(&path));
+    let source = work.join(backed.strip_prefix("/").unwrap_or(&backed));
     let when = restic.when(id);
     let placed = put::place(&source, &path, &when, copy);
     put::clear(&work);
