@@ -219,7 +219,14 @@ impl Restic {
             return false;
         };
         let pid = lock.get("pid").and_then(Value::as_u64);
-        lock.get("hostname").and_then(Value::as_str) == Some(host) && pid.is_some_and(not_restic)
+        let young = lock
+            .get("time")
+            .and_then(Value::as_str)
+            .and_then(time::precise)
+            .is_some_and(|(at, _)| time::now() - at <= SLOW as i64);
+        lock.get("hostname").and_then(Value::as_str) == Some(host)
+            && young
+            && pid.is_some_and(|pid| yours(pid) && not_restic(pid))
     }
 
     fn read(&self, args: &[&str]) -> Result<Vec<u8>, String> {
@@ -278,6 +285,10 @@ impl Restic {
         };
         location::backed(path, &home, &saved)
     }
+}
+
+fn yours(pid: u64) -> bool {
+    libc::pid_t::try_from(pid).is_ok_and(|pid| pid > 0 && unsafe { libc::kill(pid, 0) } == 0)
 }
 
 fn not_restic(pid: u64) -> bool {
