@@ -23,6 +23,7 @@ const MOST: usize = 64 << 20;
 const KEYS: u64 = 64 << 10;
 const PROBE: u64 = 120;
 const FULL: &str = "no space left on device";
+const ALREADY_LOCKED: &str = "repository is already locked";
 
 #[derive(Clone, Debug)]
 pub struct Restic {
@@ -91,6 +92,10 @@ fn told(errors: &str) -> Option<String> {
             .to_string();
         (!text.is_empty()).then_some(text)
     })
+}
+
+pub fn lock_error(line: &str) -> bool {
+    line.contains(ALREADY_LOCKED)
 }
 
 pub fn full(errors: &str) -> bool {

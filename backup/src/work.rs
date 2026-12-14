@@ -186,8 +186,10 @@ fn once(
             Ok(Line::Err(line)) => {
                 if !events {
                     match held.as_deref_mut() {
-                        Some(held) => held.push(line.clone()),
-                        None => eprintln!("{line}"),
+                        Some(held) if !held.is_empty() || restic::lock_error(&line) => {
+                            held.push(line.clone());
+                        }
+                        _ => eprintln!("{line}"),
                     }
                 }
                 let said = progress::said(&line);
