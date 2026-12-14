@@ -123,6 +123,15 @@ pub fn backed(path: &Path, home: &Path, saved: &[String]) -> PathBuf {
     }
 }
 
+pub fn shown(path: &Path, home: &Path) -> PathBuf {
+    let (path, home) = (clean(path), clean(home));
+    let real = real_home(&home);
+    match path.strip_prefix(&real) {
+        Ok(rest) if real != home => clean(&home.join(rest)),
+        _ => path,
+    }
+}
+
 pub fn reachable(location: &str) -> bool {
     path(location).is_none_or(|path| Path::new(path).is_dir())
 }

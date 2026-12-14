@@ -2,10 +2,11 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use serde_json::{Value, json};
-use solanum_backup::restic::{self, Restic};
+use solanum_backup::restic::{self, Backup, Restic};
 use solanum_backup::settings::{self, Every, Settings};
 use solanum_backup::status::Status;
 use solanum_backup::{location, schedule, time};
+use solanum_common::paths;
 use solanum_common::words::t;
 
 use crate::jobs;
@@ -15,24 +16,41 @@ fn opened() -> Result<Restic, ExitCode> {
 }
 
 pub fn list(json: bool) -> ExitCode {
-    if !json {
-        return jobs::plain(&["snapshots"]);
-    }
     let restic = match opened() {
         Ok(restic) => restic,
         Err(code) => return code,
     };
-    match restic.backups() {
-        Ok(found) => {
-            let all: Vec<Value> = found
-                .iter()
-                .map(|backup| json!({"id": backup.id, "time": time::stamp(backup.at), "paths": backup.paths}))
-                .collect();
-            println!("{}", Value::Array(all));
-            ExitCode::SUCCESS
+    let found = match restic.backups() {
+        Ok(found) => found,
+        Err(why) => return jobs::refused(&why, false),
+    };
+    let home = paths::home();
+    let named = |backup: &Backup| -> Vec<String> {
+        backup
+            .paths
+            .iter()
+            .map(|path| {
+                location::shown(Path::new(path), &home)
+                    .display()
+                    .to_string()
+            })
+            .collect()
+    };
+    if json {
+        let all: Vec<Value> = found
+            .iter()
+            .map(|backup| json!({"id": backup.id, "time": time::stamp(backup.at), "paths": named(backup)}))
+            .collect();
+        println!("{}", Value::Array(all));
+    } else if found.is_empty() {
+        println!("{}", t("There are no backups yet", &[]));
+    } else {
+        for backup in &found {
+            let paths = named(backup).join(", ");
+            println!("{}  {}  {paths}", backup.id, time::stamp(backup.at));
         }
-        Err(why) => jobs::refused(&why, false),
     }
+    ExitCode::SUCCESS
 }
 
 pub fn files(id: &str, folder: &str) -> ExitCode {
