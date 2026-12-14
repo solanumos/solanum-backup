@@ -120,10 +120,26 @@ pub fn backup(restic: &Restic, events: bool) -> Ran {
     let _awake = awake();
     let began = time::now();
     let ran = work::run(restic, &args, shown(events), &mut listener(events));
+    let ran = if ran.ok() && saved_nothing(restic, &ran, &home) {
+        Ran::failed(t(
+            "Nothing was backed up: restic saved no files from %s",
+            &[&paths::home().display()],
+        ))
+    } else {
+        ran
+    };
     if ran.ok() {
         schedule::note("last", began);
     }
     ran
+}
+
+fn saved_nothing(restic: &Restic, ran: &Ran, home: &Path) -> bool {
+    let files = match &ran.summary {
+        Some(summary) => summary.get("total_files_processed").and_then(Value::as_u64),
+        None => restic.files_saved(home),
+    };
+    files == Some(0)
 }
 
 pub fn run(events: bool) -> ExitCode {

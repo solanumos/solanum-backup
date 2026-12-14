@@ -244,6 +244,17 @@ impl Restic {
         Ok(entries(&String::from_utf8_lossy(&data), &folder))
     }
 
+    pub fn files_saved(&self, path: &Path) -> Option<u64> {
+        let path = path.to_str()?;
+        let args = ["snapshots", "--json", "--no-lock", "--path", path, "latest"];
+        let found = serde_json::from_slice::<Value>(&self.read(&args).ok()?).ok()?;
+        found
+            .get(0)?
+            .get("summary")?
+            .get("total_files_processed")?
+            .as_u64()
+    }
+
     pub fn backup(&self, id: &str) -> Option<Backup> {
         let data = self.read(&["snapshots", "--json", "--no-lock", id]).ok()?;
         backups(&data).ok()?.into_iter().next()
