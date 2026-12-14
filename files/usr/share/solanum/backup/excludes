@@ -1,0 +1,8 @@
+$HOME/.cache
+$HOME/.local/share/Trash
+$HOME/.local/share/containers
+$HOME/.solanum-backup-*
+node_modules
+steamapps/common
+steamapps/shadercache
+steamapps/downloading

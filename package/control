@@ -1,0 +1,12 @@
+Package: solanum-backup
+Architecture: any
+Maintainer: Ahmadlolbit <ahmadyassin714@gmail.com>
+Depends: ${shlibs:Depends}, restic, solanum-desktop, pkexec
+Section: utils
+Priority: optional
+Homepage: https://github.com/solanumos/solanum-backup
+Description: Backups of your home folder, with restic
+ Backs up your home folder with restic to a folder, a USB drive, s3:, b2:
+ or rclone:, once a day or every hour on the charger, or when the drive is
+ plugged in, and puts one file or folder back as it was, keeping what's
+ there now beside it.
