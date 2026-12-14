@@ -65,7 +65,7 @@ pub fn files(id: &str, folder: &str) -> ExitCode {
         Ok(restic) => restic,
         Err(code) => return code,
     };
-    match restic.entries(id, &location::clean(folder)) {
+    match restic.entries(id, &restic.backed(id, folder)) {
         Ok(found) => {
             let all: Vec<Value> = found
                 .iter()

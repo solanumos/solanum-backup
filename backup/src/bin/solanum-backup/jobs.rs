@@ -233,10 +233,18 @@ pub fn restore(id: &str, folder: &str, events: bool) -> ExitCode {
         let busy = t("Putting backup %s into %s", &[&id, &folder.display()]);
         events::send(&Event::new(Kind::Busy, &busy));
     }
+    let home = location::clean(&paths::home());
+    let real = restic.backed(id, &home);
+    let (mut what, mut into) = (OsString::from(id), folder.clone());
+    if real != home {
+        what.push(":");
+        what.push(&real);
+        into.push(home.strip_prefix("/").unwrap_or(&home));
+    }
     let args: Vec<OsString> = vec![
         "restore".into(),
-        id.into(),
-        format!("--target={}", folder.display()).into(),
+        what,
+        format!("--target={}", into.display()).into(),
     ];
     let ran = work::run(&restic, &args, shown(events), &mut listener(events));
     let (count, bytes) = restored(&ran);

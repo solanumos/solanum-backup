@@ -83,7 +83,8 @@ fn last_words(seen: &Seen) -> String {
 }
 
 fn walk(screen: &mut Screen, restic: &Restic, backup: &Backup, folder: &Path) {
-    let found = match restic.entries(&backup.id, folder) {
+    let backed = location::backed(folder, &paths::home(), &backup.paths);
+    let found = match restic.entries(&backup.id, &backed) {
         Ok(found) => found,
         Err(why) => {
             screen.notice(&why);
