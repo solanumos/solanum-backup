@@ -39,7 +39,10 @@ pub fn list(json: bool) -> ExitCode {
     if json {
         let all: Vec<Value> = found
             .iter()
-            .map(|backup| json!({"id": backup.id, "time": time::stamp(backup.at), "paths": named(backup)}))
+            .map(|backup| {
+                json!({"id": backup.id, "time": time::stamp(backup.at),
+                    "when": time::shown(backup.at), "paths": named(backup)})
+            })
             .collect();
         println!("{}", Value::Array(all));
     } else if found.is_empty() {
@@ -80,9 +83,34 @@ pub fn files(id: &str, folder: &str) -> ExitCode {
     }
 }
 
+fn state(seen: &Status) -> Value {
+    let Some(location) = &seen.location else {
+        return json!({"id": "last", "mark": "not-run", "label": t("There are no backups yet", &[]),
+            "detail": t("Choose where they go, then back up", &[])});
+    };
+    let label = match seen.last {
+        Some(last) => t("The last backup: %s", &[&time::shown(last)]),
+        None => t("Nothing is backed up yet", &[]),
+    };
+    let detail = match seen.stale {
+        true => t(
+            "It goes to %s. That's more than a week without one",
+            &[location],
+        ),
+        false => t("It goes to %s", &[location]),
+    };
+    let mark = match (seen.last, seen.stale) {
+        (_, true) => "warn",
+        (Some(_), _) => "pass",
+        (None, _) => "not-run",
+    };
+    json!({"id": "last", "mark": mark, "label": label, "detail": detail})
+}
+
 pub fn status() -> ExitCode {
     let seen = Status::read();
     let shown = json!({
+        "state": [state(&seen)],
         "location": seen.location.unwrap_or_default(),
         "schedule": seen.schedule.map_or("off", Every::word),
         "usb": seen.usb,
