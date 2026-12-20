@@ -18,8 +18,9 @@ use solanum_common::paths;
 use solanum_common::words::t;
 
 const EVERY: Duration = Duration::from_millis(250);
+const GUIDE: &str = "https://restic.readthedocs.io/en/stable/077_troubleshooting.html";
 
-fn result(text: &str, items: &[&str], status: &str) {
+pub fn result(text: &str, items: &[&str], status: &str) {
     let mut all = items.to_vec();
     all.push(status);
     events::send(&Event::new(Kind::Result, text).with(&all));
@@ -412,9 +413,63 @@ pub fn plain(args: &[&str]) -> ExitCode {
     code(&ran, false)
 }
 
-pub fn prune() -> ExitCode {
+fn watched(args: &[&str], busy: &str, heard: &mut dyn FnMut(Said)) -> Result<Ran, ExitCode> {
+    let restic = Restic::open().map_err(|why| refused(&why, true))?;
+    events::send(&Event::new(Kind::Busy, busy));
+    let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    let ran = work::run(&restic, &args, Shown::Events, heard);
+    if ran.stopped {
+        result(&t("It was stopped", &[]), &[], "SKIP");
+        return Err(ExitCode::from(STOPPED));
+    }
+    let errors = number(ran.summary.as_ref(), "num_errors");
+    if !ran.ok() && errors == 0 {
+        return Err(refused(&ran.why(&restic.location), true));
+    }
+    Ok(ran)
+}
+
+fn log(text: &str) {
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        events::send(&Event::new(Kind::Log, line));
+    }
+}
+
+pub fn check(events: bool) -> ExitCode {
+    if !events {
+        return plain(&["check"]);
+    }
+    let busy = t("Reading the backups through, to find damage", &[]);
+    let ran = watched(&["check"], &busy, &mut |said| {
+        if let Said::Problem { text, .. } = said {
+            log(&text);
+        }
+    });
+    match ran {
+        Err(code) => code,
+        Ok(ran) if ran.ok() => {
+            result(&t("The backups are whole", &[]), &[], "PASS");
+            ExitCode::SUCCESS
+        }
+        Ok(_) => refused(
+            &t(
+                "The backups are damaged. Start new ones in another place, so you have good ones, then repair these with restic's guide: %s",
+                &[&GUIDE],
+            ),
+            true,
+        ),
+    }
+}
+
+fn forgotten(line: &str) -> Option<usize> {
+    let groups: Vec<Value> = serde_json::from_str(line).ok()?;
+    let gone = groups.iter().filter_map(|group| group["remove"].as_array());
+    Some(gone.map(Vec::len).sum())
+}
+
+pub fn prune(events: bool) -> ExitCode {
     let [daily, weekly, monthly] = Settings::read().kept().map(|count| count.to_string());
-    plain(&[
+    let args = [
         "forget",
         "--keep-daily",
         &daily,
@@ -423,7 +478,33 @@ pub fn prune() -> ExitCode {
         "--keep-monthly",
         &monthly,
         "--prune",
-    ])
+    ];
+    if !events {
+        return plain(&args);
+    }
+    let mut gone = 0;
+    let busy = t("Deleting the backups past what's kept", &[]);
+    let ran = watched(&args, &busy, &mut |said| {
+        if let Said::Other(line) = said {
+            match forgotten(&line) {
+                Some(count) => gone += count,
+                None => log(&line),
+            }
+        }
+    });
+    if let Err(code) = ran {
+        return code;
+    }
+    let text = match gone {
+        0 => t("Nothing was past what's kept", &[]),
+        1 => t("1 backup is gone, and the room only it took is free", &[]),
+        _ => t(
+            "%d backups are gone, and the room only they took is free",
+            &[&gone],
+        ),
+    };
+    result(&text, &[&gone.to_string()], "PASS");
+    ExitCode::SUCCESS
 }
 
 pub fn mount(folder: &str) -> ExitCode {
