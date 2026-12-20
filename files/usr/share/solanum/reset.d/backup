@@ -1,0 +1,6 @@
+.config/systemd/user/solanum-backup.service
+.config/systemd/user/solanum-backup.timer
+.config/systemd/user/solanum-backup-usb.service
+.config/systemd/user/timers.target.wants/solanum-backup.timer
+!.config/solanum/backup/password
+!.config/solanum/backup/keys
