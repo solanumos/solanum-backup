@@ -297,6 +297,8 @@ pub fn restore(id: &str, folder: &str, events: bool) -> ExitCode {
 
 pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
     let home = paths::home();
+    let typed = asked.strip_prefix("~").map(|rest| home.join(rest));
+    let asked = typed.as_deref().unwrap_or(asked);
     if !restic::snapshot(id) {
         return refused(&t("%s isn't the ID of a backup", &[&id]), events);
     }
