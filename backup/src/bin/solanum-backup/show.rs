@@ -16,6 +16,10 @@ fn opened() -> Result<Restic, ExitCode> {
 }
 
 pub fn list(json: bool) -> ExitCode {
+    if json && Settings::read().location().is_none() {
+        println!("[]");
+        return ExitCode::SUCCESS;
+    }
     let restic = match opened() {
         Ok(restic) => restic,
         Err(code) => return code,
