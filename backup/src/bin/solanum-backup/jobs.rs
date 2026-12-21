@@ -420,7 +420,7 @@ fn watched(
     busy: &str,
     through: Option<i32>,
     heard: &mut dyn FnMut(Said),
-) -> Result<Ran, ExitCode> {
+) -> Result<(Ran, String), ExitCode> {
     let restic = Restic::open().map_err(|why| refused(&why, true))?;
     events::send(&Event::new(Kind::Busy, busy));
     let args: Vec<OsString> = args.iter().map(OsString::from).collect();
@@ -434,7 +434,7 @@ fn watched(
     if !ran.ok() && errors == 0 && !let_through {
         return Err(refused(&ran.why(&restic.location), true));
     }
-    Ok(ran)
+    Ok((ran, restic.location))
 }
 
 fn log(text: &str) {
@@ -455,7 +455,7 @@ pub fn check(events: bool) -> ExitCode {
     });
     match ran {
         Err(code) => code,
-        Ok(ran) if ran.ok() => {
+        Ok((ran, _)) if ran.ok() => {
             result(&t("The backups are whole", &[]), &[], "PASS");
             ExitCode::SUCCESS
         }
@@ -500,8 +500,12 @@ pub fn prune(events: bool) -> ExitCode {
             }
         }
     });
-    if let Err(code) = ran {
-        return code;
+    let (ran, location) = match ran {
+        Ok(both) => both,
+        Err(code) => return code,
+    };
+    if !ran.ok() {
+        return refused(&ran.why(&location), true);
     }
     let text = match gone {
         0 => t("Nothing was past what's kept", &[]),
