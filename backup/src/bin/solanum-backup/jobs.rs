@@ -415,7 +415,12 @@ pub fn plain(args: &[&str]) -> ExitCode {
     code(&ran, false)
 }
 
-fn watched(args: &[&str], busy: &str, heard: &mut dyn FnMut(Said)) -> Result<Ran, ExitCode> {
+fn watched(
+    args: &[&str],
+    busy: &str,
+    through: Option<i32>,
+    heard: &mut dyn FnMut(Said),
+) -> Result<Ran, ExitCode> {
     let restic = Restic::open().map_err(|why| refused(&why, true))?;
     events::send(&Event::new(Kind::Busy, busy));
     let args: Vec<OsString> = args.iter().map(OsString::from).collect();
@@ -425,7 +430,8 @@ fn watched(args: &[&str], busy: &str, heard: &mut dyn FnMut(Said)) -> Result<Ran
         return Err(ExitCode::from(STOPPED));
     }
     let errors = number(ran.summary.as_ref(), "num_errors");
-    if !ran.ok() && errors == 0 {
+    let let_through = through.is_some() && ran.code == through;
+    if !ran.ok() && errors == 0 && !let_through {
         return Err(refused(&ran.why(&restic.location), true));
     }
     Ok(ran)
@@ -442,7 +448,7 @@ pub fn check(events: bool) -> ExitCode {
         return plain(&["check"]);
     }
     let busy = t("Reading the backups through, to find damage", &[]);
-    let ran = watched(&["check"], &busy, &mut |said| {
+    let ran = watched(&["check"], &busy, Some(1), &mut |said| {
         if let Said::Problem { text, .. } = said {
             log(&text);
         }
@@ -486,7 +492,7 @@ pub fn prune(events: bool) -> ExitCode {
     }
     let mut gone = 0;
     let busy = t("Deleting the backups past what's kept", &[]);
-    let ran = watched(&args, &busy, &mut |said| {
+    let ran = watched(&args, &busy, None, &mut |said| {
         if let Said::Other(line) = said {
             match forgotten(&line) {
                 Some(count) => gone += count,
