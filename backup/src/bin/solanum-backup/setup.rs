@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use solanum_backup::location::{self, Prompt};
 use solanum_backup::restic::Restic;
 use solanum_backup::{files, setup};
-use solanum_common::events::{Ending, Kind};
+use solanum_common::events::{self, Answer, Ending, Event, Kind};
 use solanum_common::paths;
 use solanum_common::privilege::{self, DISMISSED, NOT_ALLOWED};
 use solanum_common::words::t;
@@ -34,43 +34,65 @@ fn secret(prompt: &Prompt) -> Option<String> {
     (read.is_ok_and(|count| count > 0) && !value.is_empty()).then_some(value)
 }
 
-pub fn init(asked: &str) -> ExitCode {
+fn answered(prompt: &Prompt) -> Option<String> {
+    match events::ask(&Event::new(Kind::Password, &t(prompt.label, &[]))) {
+        Answer::Given(text) => Some(text),
+        Answer::Stopped => None,
+    }
+}
+
+fn asking(events: bool) -> fn(&Prompt) -> Option<String> {
+    if events { answered } else { secret }
+}
+
+fn told(text: &str, events: bool) -> ExitCode {
+    if events {
+        jobs::result(text, &[], "PASS");
+    } else {
+        println!("{text}");
+    }
+    ExitCode::SUCCESS
+}
+
+pub fn init(asked: &str, events: bool) -> ExitCode {
     if let Err(why) = setup::fits(asked) {
-        return jobs::refused(&why, false);
+        return jobs::refused(&why, events);
     }
     let home = paths::home();
     let here = env::current_dir().unwrap_or_else(|_| home.clone());
     let location = location::absolute(asked, &home, &here);
-    match setup::set_up(&location, &mut secret, true) {
+    if events {
+        let busy = t("Setting up the backups in %s", &[&location]);
+        events::send(&Event::new(Kind::Busy, &busy));
+    }
+    match setup::set_up(&location, &mut asking(events), !events) {
         Ok(made) => {
             if made.password {
-                println!(
-                    "{}",
-                    t(
-                        "A new password is in %s. Keep a copy somewhere safe: without it the backups can't be read.",
-                        &[&files::password().display()]
-                    )
+                let words = t(
+                    "A new password is in %s. Keep a copy somewhere safe: without it the backups can't be read.",
+                    &[&files::password().display()],
                 );
+                match events {
+                    true => events::send(&Event::new(Kind::Note, &words)),
+                    false => println!("{words}"),
+                }
             }
-            println!("{}", t("Backups go to %s", &[&location]));
-            ExitCode::SUCCESS
+            told(&t("Backups go to %s", &[&location]), events)
         }
-        Err(why) => jobs::refused(&why, false),
+        Err(why) => jobs::refused(&why, events),
     }
 }
 
-pub fn keys() -> ExitCode {
+pub fn keys(events: bool) -> ExitCode {
     let restic = match Restic::open() {
         Ok(restic) => restic,
-        Err(why) => return jobs::refused(&why, false),
+        Err(why) => return jobs::refused(&why, events),
     };
-    match setup::ask_keys(&restic.location, &mut secret) {
+    match setup::ask_keys(&restic.location, &mut asking(events)) {
+        Ok(true) if events => told(&t("The keys are saved", &[]), events),
         Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => {
-            println!("{}", t("This location needs no keys", &[]));
-            ExitCode::SUCCESS
-        }
-        Err(why) => jobs::refused(&why, false),
+        Ok(false) => told(&t("This location needs no keys", &[]), events),
+        Err(why) => jobs::refused(&why, events),
     }
 }
 
@@ -83,13 +105,28 @@ pub fn why(ending: &Ending) -> String {
     }
 }
 
-pub fn password() -> ExitCode {
+fn code(ending: &Ending) -> ExitCode {
+    let code = ending
+        .code
+        .and_then(|code| u8::try_from(code).ok())
+        .filter(|code| *code != 0)
+        .unwrap_or(1);
+    ExitCode::from(code)
+}
+
+pub fn password(relayed: bool) -> ExitCode {
     let mut events = match privilege::root("backup").verb("password", &[]).run() {
         Ok(events) => events,
         Err(error) => {
-            return jobs::refused(&t("Can't start backup-helper: %s", &[&error]), false);
+            return jobs::refused(&t("Can't start backup-helper: %s", &[&error]), relayed);
         }
     };
+    if relayed {
+        return match events::relay(events) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(ending) => code(&ending),
+        };
+    }
     let mut told = false;
     for event in events.by_ref() {
         match event.kind {
@@ -108,10 +145,5 @@ pub fn password() -> ExitCode {
     if !told {
         eprintln!("{}", why(&ending));
     }
-    let code = ending
-        .code
-        .and_then(|code| u8::try_from(code).ok())
-        .filter(|code| *code != 0)
-        .unwrap_or(1);
-    ExitCode::from(code)
+    code(&ending)
 }

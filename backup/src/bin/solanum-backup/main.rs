@@ -14,9 +14,20 @@ use std::process::ExitCode;
 use solanum_common::words::{self, t};
 use solanum_common::{log, run, tui};
 
+const SPEAKING: [&str; 8] = [
+    "init",
+    "run",
+    "restore",
+    "restore-path",
+    "check",
+    "prune",
+    "keys",
+    "password",
+];
 const OPTIONS: [&str; 5] = ["--json", "--events", "--copy", "--tui", "--help"];
 const USAGE: &str = "usage: solanum-backup [--tui]
-       solanum-backup init LOCATION        set up where backups go: a folder, a USB drive, s3:, b2: or rclone:
+       solanum-backup init LOCATION [--events]
+                                           set up where backups go: a folder, a USB drive, s3:, b2: or rclone:
        solanum-backup run [--events]       back up your home folder now
        solanum-backup list [--json]        the backups, newest first
        solanum-backup files ID FOLDER --json
@@ -27,8 +38,8 @@ const USAGE: &str = "usage: solanum-backup [--tui]
                                            put a file or folder of your home back as it was, keeping
                                            what's there now beside it, or put it back as a copy
        solanum-backup mount FOLDER         browse the backups as files
-       solanum-backup check                read the backups through, to find damage
-       solanum-backup prune                keep the backups keep names, drop the rest
+       solanum-backup check [--events]     read the backups through, to find damage
+       solanum-backup prune [--events]     keep the backups keep names, drop the rest
        solanum-backup keep [DAILY WEEKLY MONTHLY]
                                            show or set how many daily, weekly and monthly backups prune keeps
        solanum-backup schedule daily|hourly|off
@@ -36,8 +47,8 @@ const USAGE: &str = "usage: solanum-backup [--tui]
        solanum-backup battery on|off       back up by itself on battery too
        solanum-backup usb on|off           back up by itself when the backup drive is plugged in
        solanum-backup status --json        where backups go, the last one and when they run
-       solanum-backup keys                 type the keys for an s3: or b2: location again
-       solanum-backup password             show the backup password, after an administrator's password
+       solanum-backup keys [--events]      type the keys for an s3: or b2: location again
+       solanum-backup password [--events]  show the backup password, after an administrator's password
 
 Your settings are in ~/.config/solanum/backup: backup.conf, the password, which only
 you can read, the keys of a cloud location and excludes, your own patterns to leave out.
@@ -112,7 +123,7 @@ fn main() -> ExitCode {
     let first = words.first().and_then(|word| word.to_str()).unwrap_or("");
     let (json, events, copy) = (has("--json"), has("--events"), has("--copy"));
     let wrong = (json && !matches!(first, "list" | "status" | "files"))
-        || (events && !matches!(first, "run" | "restore" | "restore-path"))
+        || (events && !SPEAKING.contains(&first))
         || (copy && first != "restore-path");
     if wrong {
         return usage();
@@ -131,23 +142,23 @@ fn main() -> ExitCode {
     let words: Vec<&str> = words.iter().filter_map(|word| word.to_str()).collect();
     match words[..] {
         [] if options.is_empty() => none(),
-        ["init", location] => setup::init(location),
+        ["init", location] => setup::init(location, events),
         ["run"] => jobs::run(events),
         ["list"] => show::list(json),
         ["files", id, folder] if json => show::files(id, folder),
         ["status"] if json => show::status(),
         ["restore", id, folder] => jobs::restore(id, folder, events),
         ["mount", folder] => jobs::mount(folder),
-        ["check"] => jobs::plain(&["check"]),
-        ["prune"] => jobs::prune(),
+        ["check"] => jobs::check(events),
+        ["prune"] => jobs::prune(events),
         ["keep"] => show::kept(),
         ["keep", ref counts @ ..] => show::keep(counts),
         ["schedule", every] => timer::every(every),
         ["battery", word] => timer::battery(word),
         ["usb", word] => timer::usb(word),
         ["scheduled"] => timer::scheduled(),
-        ["keys"] => setup::keys(),
-        ["password"] => setup::password(),
+        ["keys"] => setup::keys(events),
+        ["password"] => setup::password(events),
         _ => usage(),
     }
 }
