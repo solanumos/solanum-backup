@@ -104,7 +104,7 @@ fn walk(screen: &mut Screen, restic: &Restic, backup: &Backup, folder: &Path) {
     let found = Rc::new(found);
     let page = Page::new(&title).fill(move || entry_rows(&restic, &backup, &folder, &found));
     if let Err(error) = screen.open(page) {
-        screen.notice(&t("The screen didn't work: %s", &[&error]));
+        screen.told(Status::Fail, &t("The page can't be shown: %s", &[&error]));
     }
 }
 
@@ -204,7 +204,7 @@ fn rows(kept: &Rc<Kept>) -> Vec<Row> {
     let Some(location) = location else {
         rows.push(Row::note(
             &t("Backups", &[]),
-            &t("Type where backups go to start", &[]),
+            &t("None yet. Say where they go first", &[]),
         ));
         return rows;
     };
