@@ -1,9 +1,9 @@
 [[row]]
 name = "backups.place"
 page = "backups"
-section = "Backups"
+section = "Where they go"
 label = "Where backups go"
-help = "A folder, best on a USB drive or another disk, or a place online that starts with s3:, b2: or rclone:"
+help = "A folder, best on a USB drive, or a place online that starts with `s3:`, `b2:` or `rclone:`"
 keywords = ["location", "usb drive", "external disk", "cloud", "restic", "folder"]
 kind = "text"
 get = ["solanum-backup", "status", "--json"]
@@ -14,9 +14,9 @@ events = true
 [[list]]
 name = "backups.state"
 page = "backups"
-section = "Backups"
+section = "Where they go"
 label = "Your home folder"
-help = "All of it but caches and what you've left out, encrypted with a password that only you have"
+help = "All of it but caches and what you've left out, encrypted with a password. Without that password nobody can open them"
 keywords = ["back up now", "copy", "save my files"]
 get = ["solanum-backup", "status", "--json"]
 at = "state"
@@ -299,10 +299,10 @@ name = "backups.keys"
 page = "backups"
 section = "Password and health"
 label = "The online place's keys"
-help = "To type them again, when they changed at Amazon, Backblaze or another S3 service"
+help = "For when they changed at Amazon, Backblaze or another S3 service"
 keywords = ["s3", "b2", "access key", "cloud"]
 kind = "button"
-press = "Type them"
+press = "Type them again"
 when = ["backups.place!="]
 run = ["solanum-backup", "keys", "--events"]
 events = true
