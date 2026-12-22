@@ -8,13 +8,12 @@ use solanum_backup::location::Prompt;
 use solanum_backup::restic::{Backup, Entry, Restic};
 use solanum_backup::settings::{Every, Settings};
 use solanum_backup::status::Status as Seen;
-use solanum_backup::{location, progress, schedule, setup, time, units};
+use solanum_backup::{location, progress, schedule, setup, units};
 use solanum_common::events::Events;
-use solanum_common::paths;
-use solanum_common::privilege;
 use solanum_common::status::Status;
 use solanum_common::tui::{self, Page, Row, Screen};
 use solanum_common::words::t;
+use solanum_common::{paths, print, privilege};
 
 const LONGEST: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -82,11 +81,16 @@ fn said(screen: &mut Screen, done: Result<String, String>) {
     }
 }
 
-fn last_words(seen: &Seen) -> String {
-    match seen.last {
-        Some(last) => time::when(last),
-        None => t("None yet", &[]),
-    }
+fn last(seen: &Seen) -> Row {
+    let (when, status) = match (seen.last, seen.stale) {
+        (Some(last), true) => (
+            t("%s, more than a week ago", &[&print::when(last)]),
+            Some(Status::Warn),
+        ),
+        (Some(last), false) => (print::when(last), Some(Status::Pass)),
+        (None, _) => (t("None yet", &[]), None),
+    };
+    Row::note(&t("Last backup", &[]), &when).status(status)
 }
 
 fn walk(screen: &mut Screen, restic: &Restic, backup: &Backup, folder: &Path) {
@@ -98,7 +102,7 @@ fn walk(screen: &mut Screen, restic: &Restic, backup: &Backup, folder: &Path) {
             return;
         }
     };
-    let when = time::when(backup.at);
+    let when = print::when(backup.at);
     let title = t("%s in the backup of %s", &[&folder.display(), &when]);
     let (restic, backup, folder) = (restic.clone(), backup.clone(), folder.to_path_buf());
     let found = Rc::new(found);
@@ -131,8 +135,8 @@ fn put(screen: &mut Screen, backup: &Backup, path: &Path, copy: bool) {
 fn picked(screen: &mut Screen, restic: &Restic, backup: &Backup, entry: &Entry, path: &Path) {
     let (open, back, copy) = (
         t("Open", &[]),
-        t("Put back", &[]),
-        t("Put back as a copy", &[]),
+        t("Put it back", &[]),
+        t("Put it back as a copy", &[]),
     );
     let mut items = Vec::new();
     if entry.kind == "dir" {
@@ -144,13 +148,14 @@ fn picked(screen: &mut Screen, restic: &Restic, backup: &Backup, entry: &Entry, 
         "link" => t("A link", &[]),
         _ => t(
             "%s, changed %s",
-            &[&progress::size(entry.size), &time::when(entry.at)],
+            &[&progress::size(entry.size), &print::when(entry.at)],
         ),
     };
     let lines = [
         what.as_str(),
+        "",
         &t(
-            "Put back keeps what's there now beside it; a copy goes beside what's there now",
+            "Put back, it takes its old place, and what's there now stays beside it. A copy goes beside what's there now.",
             &[],
         ),
     ];
@@ -168,60 +173,34 @@ fn picked(screen: &mut Screen, restic: &Restic, backup: &Backup, entry: &Entry, 
 
 fn entry_rows(restic: &Restic, backup: &Backup, folder: &Path, found: &Rc<Vec<Entry>>) -> Vec<Row> {
     if found.is_empty() {
-        return vec![Row::note(
-            &t("Empty", &[]),
-            &t("This folder held nothing", &[]),
-        )];
+        return vec![Row::note(&t("This folder held nothing", &[]), "")];
     }
     found
         .iter()
         .map(|entry| {
             let path: PathBuf = folder.join(&entry.name);
-            let (label, press) = match entry.kind {
-                "dir" => (format!("{}/", entry.name), t("Open", &[])),
-                _ => (entry.name.clone(), t("Put back", &[])),
+            let (label, size) = match entry.kind {
+                "dir" => (format!("{}/", entry.name), String::new()),
+                _ => (entry.name.clone(), progress::size(entry.size)),
             };
+            let detail = format!("{size:>10}  {}", print::when(entry.at));
             let (restic, backup, entry) = (restic.clone(), backup.clone(), entry.clone());
-            Row::button(&label, &press)
+            Row::opens(&label)
+                .detail(&detail)
                 .on_change(move |_, screen| picked(screen, &restic, &backup, &entry, &path))
         })
         .collect()
 }
 
-fn rows(kept: &Rc<Kept>) -> Vec<Row> {
-    let settings = Settings::read();
-    let location = settings.location();
-    let mut rows = Vec::new();
+fn place(location: &str, kept: &Rc<Kept>) -> Row {
     let held = Rc::clone(kept);
-    rows.push(
-        Row::text(
-            &t("Where backups go", &[]),
-            location.as_deref().unwrap_or(""),
-        )
-        .help(&t("A folder, a USB drive, s3:, b2: or rclone:", &[]))
-        .on_change(move |value, screen| located(value, screen, &held)),
-    );
-    let Some(location) = location else {
-        rows.push(Row::note(
-            &t("Backups", &[]),
-            &t("None yet. Say where they go first", &[]),
-        ));
-        return rows;
-    };
-    let seen = Seen::read();
-    let status = seen.stale.then_some(Status::Warn);
-    rows.push(Row::note(&t("Last backup", &[]), &last_words(&seen)).status(status));
-    let held = Rc::clone(kept);
-    rows.push(
-        Row::button(&t("Back up now", &[]), &t("Start", &[])).on_change(move |_, screen| {
-            follow(
-                screen,
-                &t("Backing up your home folder", &[]),
-                &["run", "--events"],
-            );
-            held.forget();
-        }),
-    );
+    let help = "A folder, a USB drive, or a place online that starts with s3:, b2: or rclone:";
+    Row::text(&t("Where backups go", &[]), location)
+        .help(&t(help, &[]))
+        .on_change(move |value, screen| located(value, screen, &held))
+}
+
+fn by_itself(settings: &Settings, seen: &Seen, location: &str) -> Vec<Row> {
     let choices = [
         ("off", t("Off", &[])),
         ("daily", t("Once a day", &[])),
@@ -232,50 +211,84 @@ fn rows(kept: &Rc<Kept>) -> Vec<Row> {
         .map(|(value, label)| (*value, label.as_str()))
         .collect();
     let every = seen.schedule.map_or("off", Every::word);
-    rows.push(
-        Row::choice(&t("Back up by itself", &[]), &choices, every).on_change(|value, screen| {
-            let done = match Every::named(value) {
-                Some(every) => schedule::set(every),
-                None => schedule::off(),
-            };
-            said(screen, done);
-        }),
-    );
-    rows.push(
+    let mut rows = vec![
+        Row::choice(&t("Back up by itself", &[]), &choices, every)
+            .help(&t(
+                "While the computer is on and plugged in. A week without one is told",
+                &[],
+            ))
+            .on_change(|value, screen| {
+                let done = match Every::named(value) {
+                    Some(every) => schedule::set(every),
+                    None => schedule::off(),
+                };
+                said(screen, done);
+            }),
         Row::toggle(&t("On battery too", &[]), settings.battery())
             .help(&t(
-                "Back up by itself when the computer isn't on the charger",
+                "A backup works the disk, so it uses up the battery sooner",
                 &[],
             ))
             .on_change(|value, screen| said(screen, schedule::battery(value == "yes"))),
-    );
-    if location::drive(&location).is_some() {
+    ];
+    if location::drive(location).is_some() {
         rows.push(
             Row::toggle(&t("When the drive is plugged in", &[]), seen.usb)
                 .on_change(|value, screen| said(screen, schedule::usb(value == "yes"))),
         );
     }
-    rows.push(
-        Row::button(&t("Backup password", &[]), &t("Show", &[])).on_change(|_, screen| {
+    rows
+}
+
+fn password() -> Row {
+    Row::button(&t("Backup password", &[]), &t("Show", &[]))
+        .help(&t(
+            "Keep a copy somewhere safe: without it nobody can read the backups",
+            &[],
+        ))
+        .on_change(|_, screen| {
             let root = privilege::root("backup").verb("password", &[]);
             if let Err(error) = screen.follow_root(&t("The backup password", &[]), root) {
                 screen.told(Status::Fail, &t("Can't start backup-helper: %s", &[&error]));
             }
+        })
+}
+
+fn rows(kept: &Rc<Kept>) -> Vec<Row> {
+    let settings = Settings::read();
+    let Some(location) = settings.location() else {
+        let none = t("There are no backups yet: say where they go first", &[]);
+        return vec![Row::note(&none, ""), place("", kept)];
+    };
+    let seen = Seen::read();
+    let held = Rc::clone(kept);
+    let mut rows = vec![
+        last(&seen),
+        Row::button(&t("Back up now", &[]), &t("Start", &[])).on_change(move |_, screen| {
+            follow(
+                screen,
+                &t("Backing up your home folder", &[]),
+                &["run", "--events"],
+            );
+            held.forget();
         }),
-    );
+        Row::heading(&t("By itself", &[])),
+    ];
+    rows.extend(by_itself(&settings, &seen, &location));
+    rows.push(Row::heading(&t("Where they go", &[])));
+    rows.extend([place(&location, kept), password()]);
+    rows.push(Row::heading(&t("Put something back from", &[])));
     let restic = Restic::at(&location);
-    let heading = t("Backups", &[]);
     match kept.backups(&restic) {
-        Err(why) => rows.push(Row::note(&heading, &why)),
+        Err(why) => rows.push(Row::note(&why, "").status(Some(Status::Fail))),
         Ok(found) if found.is_empty() => {
-            rows.push(Row::note(&heading, &t("There are no backups yet", &[])))
+            rows.push(Row::note(&t("There are no backups yet", &[]), ""))
         }
         Ok(found) => {
             for backup in found {
                 let restic = restic.clone();
-                let label = time::when(backup.at);
                 rows.push(
-                    Row::button(&label, &t("Open", &[]))
+                    Row::opens(&print::when(backup.at))
                         .on_change(move |_, screen| walk(screen, &restic, &backup, &paths::home())),
                 );
             }
@@ -286,7 +299,12 @@ fn rows(kept: &Rc<Kept>) -> Vec<Row> {
 
 pub fn open() -> ExitCode {
     let kept = Rc::new(Kept::default());
-    let page = Page::new(&t("Backups", &[])).fill(move || rows(&kept));
+    let page = Page::new(&t("Backups", &[]))
+        .about(&t(
+            "Your home folder, kept somewhere else and encrypted",
+            &[],
+        ))
+        .fill(move || rows(&kept));
     match tui::run(page) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
