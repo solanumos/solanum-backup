@@ -6,8 +6,8 @@ use solanum_backup::restic::{self, Backup, Restic};
 use solanum_backup::settings::{self, Every, Settings};
 use solanum_backup::status::Status;
 use solanum_backup::{location, schedule, time};
-use solanum_common::paths;
 use solanum_common::words::t;
+use solanum_common::{paths, print};
 
 use crate::jobs;
 
@@ -52,10 +52,14 @@ pub fn list(json: bool) -> ExitCode {
     } else if found.is_empty() {
         println!("{}", t("There are no backups yet", &[]));
     } else {
-        for backup in &found {
-            let paths = named(backup).join(", ");
-            println!("{}  {}  {paths}", backup.id, time::stamp(backup.at));
-        }
+        let rows = found.iter().map(|backup| {
+            let when = match print::lit() {
+                true => print::when(backup.at),
+                false => time::stamp(backup.at),
+            };
+            vec![backup.id.clone(), when, named(backup).join(", ")]
+        });
+        print::columns(0, &rows.collect::<Vec<_>>());
     }
     ExitCode::SUCCESS
 }
