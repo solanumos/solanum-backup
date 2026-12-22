@@ -152,11 +152,11 @@ events = true
 name = "backups.walk"
 page = "backups"
 section = "Put back"
-label = "Look through a backup's folders"
+label = "Browse a backup"
 help = "In a terminal, folder by folder, when you don't know a file's name"
 keywords = ["browse", "find", "files"]
 kind = "button"
-press = "Look"
+press = "Browse"
 when = ["backups.place!="]
 run = ["x-terminal-emulator", "-e", "solanum-backup", "--tui"]
 
@@ -285,11 +285,11 @@ events = true
 name = "backups.check"
 page = "backups"
 section = "Password and health"
-label = "Look for damage"
+label = "Check them for damage"
 help = "Reads the backups through. Worth doing now and then, and after a drive was pulled out early"
 keywords = ["check", "verify", "broken", "corrupt"]
 kind = "button"
-press = "Look"
+press = "Check"
 when = ["backups.place!="]
 run = ["solanum-backup", "check", "--events"]
 events = true
