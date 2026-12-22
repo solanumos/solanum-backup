@@ -25,6 +25,7 @@ static ASKED: AtomicBool = AtomicBool::new(false);
 pub enum Shown {
     Plain,
     Errors,
+    Told,
     Events,
 }
 
@@ -139,7 +140,7 @@ fn once(
     mut held: Option<&mut Vec<String>>,
 ) -> Ran {
     catch();
-    let events = shown == Shown::Events;
+    let events = matches!(shown, Shown::Events | Shown::Told);
     let mut all = Vec::new();
     if events {
         all.push("--json".into());
@@ -152,7 +153,7 @@ fn once(
         Shown::Errors => {
             command.stdout(Stdio::null());
         }
-        Shown::Events => {
+        Shown::Events | Shown::Told => {
             command.stdout(Stdio::piped()).process_group(0);
         }
     }
@@ -202,7 +203,7 @@ fn once(
             Err(RecvTimeoutError::Disconnected) => closed = true,
             Err(RecvTimeoutError::Timeout) => {}
         }
-        let wanted = ASKED.load(Ordering::SeqCst) || (events && events::stopped());
+        let wanted = ASKED.load(Ordering::SeqCst) || (shown == Shown::Events && events::stopped());
         if wanted && stopping.is_none() {
             ran.stopped = true;
             signal(child.id(), events, libc::SIGINT);

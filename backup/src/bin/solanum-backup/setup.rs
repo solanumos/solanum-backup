@@ -7,6 +7,7 @@ use solanum_backup::restic::Restic;
 use solanum_backup::{files, setup};
 use solanum_common::events::{self, Answer, Ending, Event, Kind};
 use solanum_common::paths;
+use solanum_common::print::Told;
 use solanum_common::privilege::{self, DISMISSED, NOT_ALLOWED};
 use solanum_common::words::t;
 
@@ -46,10 +47,10 @@ fn asking(events: bool) -> fn(&Prompt) -> Option<String> {
 }
 
 fn told(text: &str, events: bool) -> ExitCode {
-    if events {
-        jobs::result(text, &[], "PASS");
-    } else {
-        println!("{text}");
+    let voice = jobs::Voice::new(events);
+    match voice.speaks() {
+        true => voice.result(text, &[], "PASS"),
+        false => println!("{text}"),
     }
     ExitCode::SUCCESS
 }
@@ -61,25 +62,34 @@ pub fn init(asked: &str, events: bool) -> ExitCode {
     let home = paths::home();
     let here = env::current_dir().unwrap_or_else(|_| home.clone());
     let location = location::absolute(asked, &home, &here);
-    if events {
+    let voice = jobs::Voice::new(events);
+    if events || location::prompts(&location).is_empty() {
         let busy = t("Setting up the backups in %s", &[&location]);
-        events::send(&Event::new(Kind::Busy, &busy));
+        voice.say(&Event::new(Kind::Busy, &busy));
     }
-    match setup::set_up(&location, &mut asking(events), !events) {
+    match setup::set_up(&location, &mut asking(events), !voice.speaks()) {
         Ok(made) => {
-            if made.password {
-                let words = t(
-                    "A new password is in %s. Keep a copy somewhere safe: without it the backups can't be read.",
-                    &[&files::password().display()],
-                );
-                match events {
-                    true => events::send(&Event::new(Kind::Note, &words)),
-                    false => println!("{words}"),
-                }
+            let goes = t("Backups go to %s", &[&location]);
+            let words = t(
+                "A new password is in %s. Keep a copy somewhere safe: without it the backups can't be read.",
+                &[&files::password().display()],
+            );
+            let note = Event::new(Kind::Note, &words);
+            match (made.password, voice.speaks()) {
+                (true, true) if events => voice.say(&note),
+                (true, false) => println!("{words}"),
+                _ => {}
             }
-            told(&t("Backups go to %s", &[&location]), events)
+            match voice.speaks() {
+                true => voice.result(&goes, &[], "PASS"),
+                false => println!("{goes}"),
+            }
+            if made.password && voice.speaks() && !events {
+                voice.say(&note);
+            }
+            ExitCode::SUCCESS
         }
-        Err(why) => jobs::refused(&why, events),
+        Err(why) => voice.refused(&why),
     }
 }
 
@@ -128,13 +138,15 @@ pub fn password(relayed: bool) -> ExitCode {
         };
     }
     let mut told = false;
+    let mut out = Told::new();
     for event in events.by_ref() {
+        told |= event.kind == Kind::Fail;
+        if out.heard(&event) {
+            continue;
+        }
         match event.kind {
             Kind::Ok | Kind::Note | Kind::Text => println!("{}", event.text),
-            Kind::Fail | Kind::Warn => {
-                eprintln!("{}", event.text);
-                told |= event.kind == Kind::Fail;
-            }
+            Kind::Fail | Kind::Warn => eprintln!("{}", event.text),
             _ => {}
         }
     }

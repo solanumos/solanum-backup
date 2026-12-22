@@ -52,7 +52,7 @@ fn usb_run() -> ExitCode {
         &t("Leave the drive plugged in", &[]),
         false,
     );
-    let ran = jobs::backup(&restic, false);
+    let ran = jobs::backup(&restic, &jobs::Voice::new(false));
     let finished = time::when(time::now());
     if ran.stopped {
         schedule::notify(&t("Backup stopped", &[]), &t("It didn't finish", &[]), true);
@@ -119,7 +119,7 @@ pub fn scheduled() -> ExitCode {
         let power = settings.battery() || schedule::charger();
         if power && location::reachable(&where_to) {
             let restic = Restic::at(&where_to);
-            let ran = jobs::backup(&restic, false);
+            let ran = jobs::backup(&restic, &jobs::Voice::new(false));
             if ran.ok() {
                 return ExitCode::SUCCESS;
             }
