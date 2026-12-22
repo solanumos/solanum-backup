@@ -47,7 +47,10 @@ fn follow(screen: &mut Screen, title: &str, args: &[&str]) {
         Ok(events) => {
             let _ = screen.follow(title, events);
         }
-        Err(error) => screen.notice(&t("solanum-backup couldn't start: %s", &[&error])),
+        Err(error) => screen.told(
+            Status::Fail,
+            &t("solanum-backup couldn't start: %s", &[&error]),
+        ),
     }
 }
 
@@ -60,18 +63,22 @@ fn located(value: &str, screen: &mut Screen, kept: &Kept) {
     };
     kept.forget();
     match made {
-        Ok(made) if made.password => screen.notice(&t(
-            "Backups go to %s. Keep a copy of the backup password somewhere safe.",
-            &[&location],
-        )),
-        Ok(_) => screen.notice(&t("Backups go to %s", &[&location])),
-        Err(why) => screen.notice(&why),
+        Ok(made) if made.password => screen.told(
+            Status::Pass,
+            &t(
+                "Backups go to %s. Keep a copy of the backup password somewhere safe: without it, nobody can open them.",
+                &[&location],
+            ),
+        ),
+        Ok(_) => screen.told(Status::Pass, &t("Backups go to %s", &[&location])),
+        Err(why) => screen.told(Status::Fail, &why),
     }
 }
 
 fn said(screen: &mut Screen, done: Result<String, String>) {
     match done {
-        Ok(text) | Err(text) => screen.notice(&text),
+        Ok(text) => screen.told(Status::Pass, &text),
+        Err(text) => screen.told(Status::Fail, &text),
     }
 }
 
@@ -87,7 +94,7 @@ fn walk(screen: &mut Screen, restic: &Restic, backup: &Backup, folder: &Path) {
     let found = match restic.entries(&backup.id, &backed) {
         Ok(found) => found,
         Err(why) => {
-            screen.notice(&why);
+            screen.told(Status::Fail, &why);
             return;
         }
     };
@@ -104,10 +111,13 @@ fn walk(screen: &mut Screen, restic: &Restic, backup: &Backup, folder: &Path) {
 fn put(screen: &mut Screen, backup: &Backup, path: &Path, copy: bool) {
     let shown = path.to_string_lossy();
     if shown.contains('\u{fffd}') {
-        screen.notice(&t(
-            "restic can't show this name as it is, so it can't be put back from here: put back the folder it's in",
-            &[],
-        ));
+        screen.told(
+            Status::Fail,
+            &t(
+                "restic can't show this name as it is, so it can't be put back from here: put back the folder it's in",
+                &[],
+            ),
+        );
         return;
     }
     let mut args = vec!["restore-path", &backup.id, &shown];
@@ -249,7 +259,7 @@ fn rows(kept: &Rc<Kept>) -> Vec<Row> {
         Row::button(&t("Backup password", &[]), &t("Show", &[])).on_change(|_, screen| {
             let root = privilege::root("backup").verb("password", &[]);
             if let Err(error) = screen.follow_root(&t("The backup password", &[]), root) {
-                screen.notice(&t("Can't start backup-helper: %s", &[&error]));
+                screen.told(Status::Fail, &t("Can't start backup-helper: %s", &[&error]));
             }
         }),
     );
