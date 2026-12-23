@@ -485,6 +485,7 @@ pub fn check(events: bool) -> ExitCode {
             voice.result(&t("The backups are whole", &[]), &[], "PASS");
             ExitCode::SUCCESS
         }
+        Ok((ran, location)) if ran.problems == 0 => voice.refused(&ran.why(&location)),
         Ok(_) => voice.refused(&t(
             "The backups are damaged. Start new ones in another place, so you have good ones, then repair these with restic's guide: %s",
             &[&GUIDE],
