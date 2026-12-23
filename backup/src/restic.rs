@@ -24,6 +24,7 @@ const KEYS: u64 = 64 << 10;
 const PROBE: u64 = 120;
 const FULL: &str = "no space left on device";
 const ALREADY_LOCKED: &str = "repository is already locked";
+const WAITING: &str = "repo already locked, waiting up to";
 
 #[derive(Clone, Debug)]
 pub struct Restic {
@@ -105,6 +106,10 @@ pub fn full(errors: &str) -> bool {
 pub fn why(code: Option<i32>, errors: &str, location: &str) -> String {
     if full(errors) {
         return t(
+pub fn waiting(line: &str) -> bool {
+    line.starts_with(WAITING)
+}
+
             "The backup location is full: free some room there, or prune old backups",
             &[],
         );
