@@ -37,6 +37,13 @@ pub struct Backup {
     pub id: String,
     pub at: i64,
     pub paths: Vec<String>,
+    pub yours: bool,
+}
+
+impl Backup {
+    pub fn path(&self, path: &Path) -> PathBuf {
+        location::backed(path, &paths::home(), &self.paths, self.yours)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,6 +106,10 @@ pub fn lock_error(line: &str) -> bool {
     line.contains(ALREADY_LOCKED)
 }
 
+pub fn waiting(line: &str) -> bool {
+    line.starts_with(WAITING)
+}
+
 pub fn full(errors: &str) -> bool {
     errors.contains(FULL)
 }
@@ -106,10 +117,6 @@ pub fn full(errors: &str) -> bool {
 pub fn why(code: Option<i32>, errors: &str, location: &str) -> String {
     if full(errors) {
         return t(
-pub fn waiting(line: &str) -> bool {
-    line.starts_with(WAITING)
-}
-
             "The backup location is full: free some room there, or prune old backups",
             &[],
         );
@@ -282,23 +289,11 @@ impl Restic {
         backups(&data).ok()?.into_iter().next()
     }
 
-    pub fn when(&self, id: &str) -> String {
-        match self.backup(id) {
-            Some(backup) => time::when(backup.at),
-            None => t("backup %s", &[&id]),
-        }
-    }
-
     pub fn backed(&self, id: &str, path: &Path) -> PathBuf {
-        let home = location::clean(&paths::home());
-        let saved = if location::linked(&home) {
-            self.backup(id)
-                .map(|backup| backup.paths)
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        location::backed(path, &home, &saved)
+        match self.backup(id) {
+            Some(backup) => backup.path(path),
+            None => location::clean(path),
+        }
     }
 }
 
@@ -330,7 +325,15 @@ pub fn backups(data: &[u8]) -> Result<Vec<Backup>, String> {
                     .collect(),
                 _ => Vec::new(),
             };
-            Some((nanos, Backup { id, at, paths }))
+            let uid = each.get("uid").and_then(Value::as_u64).unwrap_or(0);
+            let yours = uid == u64::from(unsafe { libc::getuid() });
+            let backup = Backup {
+                id,
+                at,
+                paths,
+                yours,
+            };
+            Some((nanos, backup))
         })
         .collect();
     backups.sort_by_key(|(nanos, backup)| Reverse((backup.at, *nanos)));

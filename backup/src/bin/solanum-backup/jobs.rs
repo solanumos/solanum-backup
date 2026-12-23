@@ -364,7 +364,11 @@ pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
             ));
         }
     };
-    let backed = restic.backed(id, &path);
+    let backup = restic.backup(id);
+    let backed = match &backup {
+        Some(backup) => backup.path(&path),
+        None => path.clone(),
+    };
     let mut include = OsString::from("--include=");
     include.push(restic::literal(backed.as_os_str()));
     let args: Vec<OsString> = vec![
@@ -403,7 +407,10 @@ pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
         return code(&ran, events);
     }
     let source = work.join(backed.strip_prefix("/").unwrap_or(&backed));
-    let when = restic.when(id);
+    let when = match &backup {
+        Some(backup) => time::when(backup.at),
+        None => t("backup %s", &[&id]),
+    };
     let placed = put::place(&source, &path, &when, copy);
     put::clear(&work);
     let placed = match placed {

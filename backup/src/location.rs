@@ -113,12 +113,20 @@ pub fn real_home(home: &Path) -> PathBuf {
     }
 }
 
-pub fn backed(path: &Path, home: &Path, saved: &[String]) -> PathBuf {
+fn apart(one: &Path, other: &Path) -> bool {
+    !one.starts_with(other) && !other.starts_with(one)
+}
+
+pub fn backed(path: &Path, home: &Path, saved: &[String], yours: bool) -> PathBuf {
     let (path, home) = (clean(path), clean(home));
+    let Ok(rest) = path.strip_prefix(&home) else {
+        return path;
+    };
     let real = real_home(&home);
-    let through = saved.iter().any(|root| clean(Path::new(root)) == real);
-    match path.strip_prefix(&home) {
-        Ok(rest) if through => clean(&real.join(rest)),
+    let roots: Vec<PathBuf> = saved.iter().map(|root| clean(Path::new(root))).collect();
+    match roots.as_slice() {
+        roots if roots.contains(&real) => clean(&real.join(rest)),
+        [root] if yours && apart(root, &home) && apart(root, &real) => clean(&root.join(rest)),
         _ => path,
     }
 }
