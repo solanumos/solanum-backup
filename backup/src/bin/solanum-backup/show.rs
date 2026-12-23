@@ -45,7 +45,7 @@ pub fn list(json: bool) -> ExitCode {
             .iter()
             .map(|backup| {
                 json!({"id": backup.id, "time": time::stamp(backup.at),
-                    "when": time::shown(backup.at), "paths": named(backup)})
+                    "when": print::when(backup.at), "paths": named(backup)})
             })
             .collect();
         println!("{}", Value::Array(all));
@@ -107,7 +107,7 @@ fn state(seen: &Status) -> Value {
             "detail": t("Choose where they go, then back up", &[])});
     };
     let label = match seen.last {
-        Some(last) => t("The last backup: %s", &[&time::shown(last)]),
+        Some(last) => t("The last backup: %s", &[&print::when(last)]),
         None => t("Nothing is backed up yet", &[]),
     };
     let detail = match seen.stale {
