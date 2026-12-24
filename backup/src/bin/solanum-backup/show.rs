@@ -45,7 +45,7 @@ pub fn list(json: bool) -> ExitCode {
             .iter()
             .map(|backup| {
                 json!({"id": backup.id, "time": time::stamp(backup.at),
-                    "when": time::shown(backup.at), "paths": named(backup)})
+                    "when": print::when(backup.at), "paths": named(backup)})
             })
             .collect();
         println!("{}", Value::Array(all));
@@ -76,7 +76,17 @@ pub fn files(id: &str, folder: &str) -> ExitCode {
         Ok(restic) => restic,
         Err(code) => return code,
     };
-    match restic.entries(id, &restic.backed(id, folder)) {
+    let listed = restic.entries(id, folder).and_then(|found| {
+        if !found.is_empty() {
+            return Ok(found);
+        }
+        let backed = restic.backed(id, folder);
+        if backed == location::clean(folder) {
+            return Ok(found);
+        }
+        restic.entries(id, &backed)
+    });
+    match listed {
         Ok(found) => {
             let all: Vec<Value> = found
                 .iter()
@@ -97,7 +107,7 @@ fn state(seen: &Status) -> Value {
             "detail": t("Choose where they go, then back up", &[])});
     };
     let label = match seen.last {
-        Some(last) => t("The last backup: %s", &[&time::shown(last)]),
+        Some(last) => t("The last backup: %s", &[&print::when(last)]),
         None => t("Nothing is backed up yet", &[]),
     };
     let detail = match seen.stale {

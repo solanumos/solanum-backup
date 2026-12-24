@@ -156,13 +156,15 @@ pub fn backup(restic: &Restic, voice: &Voice) -> Ran {
     let _awake = awake();
     let began = time::now();
     let ran = work::run(restic, &args, voice.shown(), &mut voice.listener());
-    let ran = if ran.ok() && saved_nothing(restic, &ran, &home) {
-        Ran::failed(t(
-            "Nothing was backed up: restic saved no files from %s",
-            &[&paths::home().display()],
-        ))
-    } else {
-        ran
+    let ran = match empty(restic, &ran, &home) {
+        Some(id) => {
+            restic.forget(&id);
+            Ran::failed(t(
+                "Nothing was backed up: restic saved no files from %s",
+                &[&paths::home().display()],
+            ))
+        }
+        None => ran,
     };
     if ran.ok() {
         schedule::note("last", began);
@@ -170,12 +172,19 @@ pub fn backup(restic: &Restic, voice: &Voice) -> Ran {
     ran
 }
 
-fn saved_nothing(restic: &Restic, ran: &Ran, home: &Path) -> bool {
-    let files = match &ran.summary {
-        Some(summary) => summary.get("total_files_processed").and_then(Value::as_u64),
-        None => restic.files_saved(home),
+fn empty(restic: &Restic, ran: &Ran, home: &Path) -> Option<String> {
+    if !ran.ok() {
+        return None;
+    }
+    let (id, files) = match &ran.summary {
+        Some(summary) => {
+            let id = summary.get("snapshot_id").and_then(Value::as_str);
+            let files = summary.get("total_files_processed")?.as_u64()?;
+            (id.unwrap_or_default().to_string(), files)
+        }
+        None => restic.last(home)?,
     };
-    files == Some(0)
+    (files == 0).then_some(id)
 }
 
 pub fn run(events: bool) -> ExitCode {
@@ -355,7 +364,11 @@ pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
             ));
         }
     };
-    let backed = restic.backed(id, &path);
+    let backup = restic.backup(id);
+    let backed = match &backup {
+        Some(backup) => backup.path(&path),
+        None => path.clone(),
+    };
     let mut include = OsString::from("--include=");
     include.push(restic::literal(backed.as_os_str()));
     let args: Vec<OsString> = vec![
@@ -394,7 +407,10 @@ pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
         return code(&ran, events);
     }
     let source = work.join(backed.strip_prefix("/").unwrap_or(&backed));
-    let when = restic.when(id);
+    let when = match &backup {
+        Some(backup) => time::when(backup.at),
+        None => t("backup %s", &[&id]),
+    };
     let placed = put::place(&source, &path, &when, copy);
     put::clear(&work);
     let placed = match placed {

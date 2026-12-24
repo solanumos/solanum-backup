@@ -24,6 +24,7 @@ const KEYS: u64 = 64 << 10;
 const PROBE: u64 = 120;
 const FULL: &str = "no space left on device";
 const ALREADY_LOCKED: &str = "repository is already locked";
+const WAITING: &str = "repo already locked, waiting up to";
 
 #[derive(Clone, Debug)]
 pub struct Restic {
@@ -36,6 +37,13 @@ pub struct Backup {
     pub id: String,
     pub at: i64,
     pub paths: Vec<String>,
+    pub yours: bool,
+}
+
+impl Backup {
+    pub fn path(&self, path: &Path) -> PathBuf {
+        location::backed(path, &paths::home(), &self.paths, self.yours)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,6 +104,10 @@ fn told(errors: &str) -> Option<String> {
 
 pub fn lock_error(line: &str) -> bool {
     line.contains(ALREADY_LOCKED)
+}
+
+pub fn waiting(line: &str) -> bool {
+    line.starts_with(WAITING)
 }
 
 pub fn full(errors: &str) -> bool {
@@ -256,15 +268,20 @@ impl Restic {
         Ok(entries(&String::from_utf8_lossy(&data), &folder))
     }
 
-    pub fn files_saved(&self, path: &Path) -> Option<u64> {
+    pub fn last(&self, path: &Path) -> Option<(String, u64)> {
         let path = path.to_str()?;
         let args = ["snapshots", "--json", "--no-lock", "--path", path, "latest"];
         let found = serde_json::from_slice::<Value>(&self.read(&args).ok()?).ok()?;
-        found
-            .get(0)?
-            .get("summary")?
-            .get("total_files_processed")?
-            .as_u64()
+        let last = found.get(0)?;
+        let files = last.get("summary")?.get("total_files_processed")?;
+        Some((last.get("id")?.as_str()?.to_string(), files.as_u64()?))
+    }
+
+    pub fn forget(&self, id: &str) -> bool {
+        snapshot(id)
+            && self
+                .capture(PROBE, &["forget", id])
+                .is_ok_and(|output| output.ok())
     }
 
     pub fn backup(&self, id: &str) -> Option<Backup> {
@@ -272,23 +289,11 @@ impl Restic {
         backups(&data).ok()?.into_iter().next()
     }
 
-    pub fn when(&self, id: &str) -> String {
-        match self.backup(id) {
-            Some(backup) => time::when(backup.at),
-            None => t("backup %s", &[&id]),
-        }
-    }
-
     pub fn backed(&self, id: &str, path: &Path) -> PathBuf {
-        let home = location::clean(&paths::home());
-        let saved = if location::linked(&home) {
-            self.backup(id)
-                .map(|backup| backup.paths)
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        location::backed(path, &home, &saved)
+        match self.backup(id) {
+            Some(backup) => backup.path(path),
+            None => location::clean(path),
+        }
     }
 }
 
@@ -320,7 +325,15 @@ pub fn backups(data: &[u8]) -> Result<Vec<Backup>, String> {
                     .collect(),
                 _ => Vec::new(),
             };
-            Some((nanos, Backup { id, at, paths }))
+            let uid = each.get("uid").and_then(Value::as_u64).unwrap_or(0);
+            let yours = uid == u64::from(unsafe { libc::getuid() });
+            let backup = Backup {
+                id,
+                at,
+                paths,
+                yours,
+            };
+            Some((nanos, backup))
         })
         .collect();
     backups.sort_by_key(|(nanos, backup)| Reverse((backup.at, *nanos)));

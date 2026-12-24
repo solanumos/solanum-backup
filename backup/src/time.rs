@@ -140,24 +140,16 @@ fn month(parts: &libc::tm, names: &[&str; 12]) -> String {
     t(names[at], &[])
 }
 
-fn moment(at: i64, between: char) -> String {
+pub fn when(at: i64) -> String {
     let parts = local(at);
     format!(
-        "{} {} {} {:02}{between}{:02}",
+        "{} {} {} {:02}.{:02}",
         parts.tm_mday,
         month(&parts, &MONTHS),
         parts.tm_year + 1900,
         parts.tm_hour,
         parts.tm_min
     )
-}
-
-pub fn when(at: i64) -> String {
-    moment(at, '.')
-}
-
-pub fn shown(at: i64) -> String {
-    moment(at, ':')
 }
 
 pub fn date(at: i64) -> String {

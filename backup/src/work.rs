@@ -1,5 +1,5 @@
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -40,6 +40,15 @@ pub struct Ran {
 enum Line {
     Out(String),
     Err(String),
+}
+
+impl Line {
+    fn print(&self) {
+        let _ = match self {
+            Line::Out(line) => writeln!(io::stdout(), "{line}"),
+            Line::Err(line) => writeln!(io::stderr(), "{line}"),
+        };
+    }
 }
 
 impl Ran {
@@ -124,9 +133,7 @@ pub fn run(restic: &Restic, args: &[OsString], shown: Shown, heard: &mut dyn FnM
     let mut held = Vec::new();
     let ran = once(restic, args, shown, heard, Some(&mut held));
     if ran.stopped || ran.code != Some(restic::LOCKED) || !restic.unlock() {
-        for line in held {
-            eprintln!("{line}");
-        }
+        held.iter().for_each(Line::print);
         return ran;
     }
     once(restic, args, shown, heard, None)
@@ -137,7 +144,7 @@ fn once(
     args: &[OsString],
     shown: Shown,
     heard: &mut dyn FnMut(Said),
-    mut held: Option<&mut Vec<String>>,
+    mut held: Option<&mut Vec<Line>>,
 ) -> Ran {
     catch();
     let events = matches!(shown, Shown::Events | Shown::Told);
@@ -149,7 +156,10 @@ fn once(
     let mut command = restic.command(&all);
     command.stdin(Stdio::null()).stderr(Stdio::piped());
     match shown {
-        Shown::Plain => {}
+        Shown::Plain if io::stdout().is_terminal() => {}
+        Shown::Plain => {
+            command.stdout(Stdio::piped());
+        }
         Shown::Errors => {
             command.stdout(Stdio::null());
         }
@@ -177,9 +187,13 @@ fn once(
         problems: 0,
     };
     let mut stopping: Option<Instant> = None;
-    let mut closed = false;
+    let (mut closed, mut locked) = (false, false);
     let status = loop {
         match lines.recv_timeout(TICK) {
+            Ok(line @ Line::Out(_)) if !events => match (held.as_deref_mut(), &line) {
+                (Some(held), Line::Out(text)) if restic::waiting(text) => held.push(line),
+                _ => line.print(),
+            },
             Ok(Line::Out(line)) => match progress::said(&line) {
                 Said::Summary(summary) => ran.summary = Some(summary),
                 said => heard(said),
@@ -187,8 +201,9 @@ fn once(
             Ok(Line::Err(line)) => {
                 if !events {
                     match held.as_deref_mut() {
-                        Some(held) if !held.is_empty() || restic::lock_error(&line) => {
-                            held.push(line.clone());
+                        Some(held) if locked || restic::lock_error(&line) => {
+                            locked = true;
+                            held.push(Line::Err(line.clone()));
                         }
                         _ => eprintln!("{line}"),
                     }

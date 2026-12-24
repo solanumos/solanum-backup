@@ -94,8 +94,7 @@ fn last(seen: &Seen) -> Row {
 }
 
 fn walk(screen: &mut Screen, restic: &Restic, backup: &Backup, folder: &Path) {
-    let backed = location::backed(folder, &paths::home(), &backup.paths);
-    let found = match restic.entries(&backup.id, &backed) {
+    let found = match restic.entries(&backup.id, &backup.path(folder)) {
         Ok(found) => found,
         Err(why) => {
             screen.told(Status::Fail, &why);
