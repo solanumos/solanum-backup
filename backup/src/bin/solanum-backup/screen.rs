@@ -1,7 +1,8 @@
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::Duration;
 
 use solanum_backup::location::Prompt;
@@ -16,24 +17,56 @@ use solanum_common::words::t;
 use solanum_common::{paths, print, privilege};
 
 const LONGEST: Duration = Duration::from_secs(24 * 60 * 60);
+const TICK: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
-struct Kept {
-    backups: RefCell<Option<Result<Vec<Backup>, String>>>,
+struct Found {
+    looks: u64,
+    looking: bool,
+    backups: Option<Result<Vec<Backup>, String>>,
+    seen: Option<Arc<Seen>>,
 }
 
+#[derive(Clone, Default)]
+struct Kept(Arc<Mutex<Found>>);
+
 impl Kept {
-    fn forget(&self) {
-        self.backups.replace(None);
+    fn found(&self) -> MutexGuard<'_, Found> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn backups(&self, restic: &Restic) -> Result<Vec<Backup>, String> {
-        if let Some(found) = self.backups.borrow().as_ref() {
-            return found.clone();
+    fn seen(&self) -> Arc<Seen> {
+        let mut found = self.found();
+        let seen = found.seen.get_or_insert_with(|| Arc::new(Seen::read()));
+        Arc::clone(seen)
+    }
+
+    fn changed(&self) {
+        self.found().seen = None;
+    }
+
+    fn forget(&self) {
+        let mut found = self.found();
+        *found = Found {
+            looks: found.looks + 1,
+            ..Found::default()
+        };
+    }
+
+    fn backups(&self, restic: &Restic) -> Option<Result<Vec<Backup>, String>> {
+        let mut found = self.found();
+        if !found.looking {
+            found.looking = true;
+            let (kept, restic, at) = (self.clone(), restic.clone(), found.looks);
+            thread::spawn(move || {
+                let read = restic.backups();
+                let mut found = kept.found();
+                if found.looks == at {
+                    found.backups = Some(read);
+                }
+            });
         }
-        let found = restic.backups();
-        self.backups.replace(Some(found.clone()));
-        found
+        found.backups.clone()
     }
 }
 
@@ -191,15 +224,15 @@ fn entry_rows(restic: &Restic, backup: &Backup, folder: &Path, found: &Rc<Vec<En
         .collect()
 }
 
-fn place(location: &str, kept: &Rc<Kept>) -> Row {
-    let held = Rc::clone(kept);
+fn place(location: &str, kept: &Kept) -> Row {
+    let held = kept.clone();
     let help = "A folder, a USB drive, or a place online that starts with s3:, b2: or rclone:";
     Row::text(&t("Where backups go", &[]), location)
         .help(&t(help, &[]))
         .on_change(move |value, screen| located(value, screen, &held))
 }
 
-fn by_itself(settings: &Settings, seen: &Seen, location: &str) -> Vec<Row> {
+fn by_itself(kept: &Kept, settings: &Settings, seen: &Seen, location: &str) -> Vec<Row> {
     let choices = [
         ("off", t("Off", &[])),
         ("daily", t("Once a day", &[])),
@@ -209,6 +242,13 @@ fn by_itself(settings: &Settings, seen: &Seen, location: &str) -> Vec<Row> {
         .iter()
         .map(|(value, label)| (*value, label.as_str()))
         .collect();
+    let set = |change: fn(&str) -> Result<String, String>| {
+        let held = kept.clone();
+        move |value: &str, screen: &mut Screen| {
+            said(screen, change(value));
+            held.changed();
+        }
+    };
     let every = seen.schedule.map_or("off", Every::word);
     let mut rows = vec![
         Row::choice(&t("Back up by itself", &[]), &choices, every)
@@ -216,24 +256,21 @@ fn by_itself(settings: &Settings, seen: &Seen, location: &str) -> Vec<Row> {
                 "While the computer is on and plugged in. A week without one is told",
                 &[],
             ))
-            .on_change(|value, screen| {
-                let done = match Every::named(value) {
-                    Some(every) => schedule::set(every),
-                    None => schedule::off(),
-                };
-                said(screen, done);
-            }),
+            .on_change(set(|value| match Every::named(value) {
+                Some(every) => schedule::set(every),
+                None => schedule::off(),
+            })),
         Row::toggle(&t("On battery too", &[]), settings.battery())
             .help(&t(
                 "A backup works the disk, so it uses up the battery sooner",
                 &[],
             ))
-            .on_change(|value, screen| said(screen, schedule::battery(value == "yes"))),
+            .on_change(set(|value| schedule::battery(value == "yes"))),
     ];
     if location::drive(location).is_some() {
         rows.push(
             Row::toggle(&t("When the drive is plugged in", &[]), seen.usb)
-                .on_change(|value, screen| said(screen, schedule::usb(value == "yes"))),
+                .on_change(set(|value| schedule::usb(value == "yes"))),
         );
     }
     rows
@@ -253,14 +290,14 @@ fn password() -> Row {
         })
 }
 
-fn rows(kept: &Rc<Kept>) -> Vec<Row> {
+fn rows(kept: &Kept) -> Vec<Row> {
     let settings = Settings::read();
     let Some(location) = settings.location() else {
         let none = t("There are no backups yet: say where they go first", &[]);
         return vec![Row::note(&none, ""), place("", kept)];
     };
-    let seen = Seen::read();
-    let held = Rc::clone(kept);
+    let seen = kept.seen();
+    let held = kept.clone();
     let mut rows = vec![
         last(&seen),
         Row::button(&t("Back up now", &[]), &t("Start", &[])).on_change(move |_, screen| {
@@ -273,17 +310,18 @@ fn rows(kept: &Rc<Kept>) -> Vec<Row> {
         }),
         Row::heading(&t("By itself", &[])),
     ];
-    rows.extend(by_itself(&settings, &seen, &location));
+    rows.extend(by_itself(kept, &settings, &seen, &location));
     rows.push(Row::heading(&t("Where they go", &[])));
     rows.extend([place(&location, kept), password()]);
     rows.push(Row::heading(&t("Put something back from", &[])));
     let restic = Restic::at(&location);
     match kept.backups(&restic) {
-        Err(why) => rows.push(Row::note(&why, "").status(Some(Status::Fail))),
-        Ok(found) if found.is_empty() => {
+        None => rows.push(Row::note(&t("Looking", &[]), "")),
+        Some(Err(why)) => rows.push(Row::note(&why, "").status(Some(Status::Fail))),
+        Some(Ok(found)) if found.is_empty() => {
             rows.push(Row::note(&t("There are no backups yet", &[]), ""))
         }
-        Ok(found) => {
+        Some(Ok(found)) => {
             for backup in found {
                 let restic = restic.clone();
                 rows.push(
@@ -297,13 +335,14 @@ fn rows(kept: &Rc<Kept>) -> Vec<Row> {
 }
 
 pub fn open() -> ExitCode {
-    let kept = Rc::new(Kept::default());
+    let kept = Kept::default();
     let page = Page::new(&t("Backups", &[]))
         .about(&t(
             "Your home folder, kept somewhere else and encrypted",
             &[],
         ))
-        .fill(move || rows(&kept));
+        .fill(move || rows(&kept))
+        .every(TICK);
     match tui::run(page) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
