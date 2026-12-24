@@ -572,6 +572,7 @@ pub fn prune(events: bool) -> ExitCode {
             }
         }
     };
+    let mut part = false;
     let busy = t("Deleting the backups past what's kept", &[]);
     let mut ran = step(&voice, &restic, &forget, &busy, &mut heard);
     if ran.ok() {
@@ -580,6 +581,13 @@ pub fn prune(events: bool) -> ExitCode {
         if !ran.ok() && !ran.stopped && restic::full(&ran.errors) {
             let args = ["prune", "--max-repack-size", "0"];
             ran = step(&voice, &restic, &args, &busy, &mut heard);
+            if ran.ok() {
+                let again = step(&voice, &restic, &["prune"], &busy, &mut heard);
+                part = !again.stopped && restic::full(&again.errors);
+                if !part {
+                    ran = again;
+                }
+            }
         }
     }
     if !ran.ok() {
@@ -591,6 +599,17 @@ pub fn prune(events: bool) -> ExitCode {
             false => ran.why(&restic.location),
         };
         return ended(&voice, &ran, &why);
+    }
+    if part {
+        let text = t(
+            "The older backups are gone, but the place is too full to free all of their room. Free a little there, then delete the older ones again",
+            &[],
+        );
+        match voice.speaks() {
+            true => voice.result(&text, &[&gone.to_string()], "WARN"),
+            false => eprintln!("{text}"),
+        }
+        return ExitCode::SUCCESS;
     }
     if !voice.speaks() {
         return code(&ran, events);
