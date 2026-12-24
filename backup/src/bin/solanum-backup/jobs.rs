@@ -577,9 +577,20 @@ pub fn prune(events: bool) -> ExitCode {
     if ran.ok() {
         let busy = t("Freeing the room only they took", &[]);
         ran = step(&voice, &restic, &["prune"], &busy, &mut heard);
+        if !ran.ok() && !ran.stopped && restic::full(&ran.errors) {
+            let args = ["prune", "--max-repack-size", "0"];
+            ran = step(&voice, &restic, &args, &busy, &mut heard);
+        }
     }
     if !ran.ok() {
-        return ended(&voice, &ran, &ran.why(&restic.location));
+        let why = match !ran.stopped && restic::full(&ran.errors) {
+            true => t(
+                "The backup location is full, and deleting old backups needs a little room too: free some there, or start new backups in another place",
+                &[],
+            ),
+            false => ran.why(&restic.location),
+        };
+        return ended(&voice, &ran, &why);
     }
     if !voice.speaks() {
         return code(&ran, events);
