@@ -205,7 +205,7 @@ pub fn set_up(location: &str, ask: &mut Ask, plain: bool) -> Result<Made, String
         if !exists {
             create(&restic, plain)?;
         }
-        let new = password.is_none() && made;
+        let new = password.is_none() && (made || before.is_none());
         switch(&mut settings, location, keys, password, made)?;
         Ok(Made {
             password: new,
