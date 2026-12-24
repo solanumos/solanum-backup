@@ -552,6 +552,12 @@ pub fn check(events: bool) -> ExitCode {
     if ran.stopped || !voice.speaks() || ran.code != Some(1) || ran.problems == 0 {
         return ended(&voice, &ran, &ran.why(&restic.location));
     }
+    if restic.exists() != Ok(true) {
+        return voice.refused(&t(
+            "The check lost touch with the backups at %s. Check again once they can be reached",
+            &[&restic.location],
+        ));
+    }
     voice.refused(&t(
         "The backups are damaged. Start new ones in another place, so you have good ones, then repair these with restic's guide: %s",
         &[&GUIDE],
