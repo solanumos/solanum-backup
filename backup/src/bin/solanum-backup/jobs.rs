@@ -485,29 +485,77 @@ fn log(voice: &Voice, text: &str) {
     }
 }
 
+fn step(
+    voice: &Voice,
+    restic: &Restic,
+    args: &[&str],
+    busy: &str,
+    heard: &mut dyn FnMut(Said),
+) -> Ran {
+    if voice.speaks() {
+        voice.busy(busy);
+    }
+    let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    work::run(restic, &args, voice.shown(), heard)
+}
+
+fn ended(voice: &Voice, ran: &Ran, why: &str) -> ExitCode {
+    if !voice.speaks() {
+        eprintln!("{why}");
+        return code(ran, false);
+    }
+    if ran.stopped {
+        voice.result(why, &[], "SKIP");
+        return ExitCode::from(STOPPED);
+    }
+    voice.refused(why)
+}
+
 pub fn check(events: bool) -> ExitCode {
     let voice = Voice::new(events);
-    if !voice.speaks() {
-        return plain(&["check"]);
-    }
-    let busy = t("Reading the backups through, to find damage", &[]);
-    let ran = watched(&voice, &["check"], &busy, Some(1), &mut |said| {
+    let restic = match Restic::open() {
+        Ok(restic) => restic,
+        Err(why) => return voice.refused(&why),
+    };
+    let online = location::remote(&restic.location);
+    let (args, busy) = match online {
+        true => (
+            &["check"][..],
+            t("Looking whether anything is missing from the backups", &[]),
+        ),
+        false => (
+            &["check", "--read-data"][..],
+            t(
+                "Reading the backups through, to find damage. With big ones that takes hours",
+                &[],
+            ),
+        ),
+    };
+    let ran = step(&voice, &restic, args, &busy, &mut |said| {
         if let Said::Problem { text, .. } = said {
             log(&voice, &text);
         }
     });
-    match ran {
-        Err(code) => code,
-        Ok((ran, _)) if ran.ok() => {
-            voice.result(&t("The backups are whole", &[]), &[], "PASS");
-            ExitCode::SUCCESS
+    if ran.ok() {
+        let text = match online {
+            true => t(
+                "Nothing is missing. What's inside the files wasn't read: that would download all of them",
+                &[],
+            ),
+            false => t("The backups are whole", &[]),
+        };
+        if voice.speaks() {
+            voice.result(&text, &[], "PASS");
         }
-        Ok((ran, location)) if ran.problems == 0 => voice.refused(&ran.why(&location)),
-        Ok(_) => voice.refused(&t(
-            "The backups are damaged. Start new ones in another place, so you have good ones, then repair these with restic's guide: %s",
-            &[&GUIDE],
-        )),
+        return code(&ran, events);
     }
+    if ran.stopped || !voice.speaks() || ran.code != Some(1) || ran.problems == 0 {
+        return ended(&voice, &ran, &ran.why(&restic.location));
+    }
+    voice.refused(&t(
+        "The backups are damaged. Start new ones in another place, so you have good ones, then repair these with restic's guide: %s",
+        &[&GUIDE],
+    ))
 }
 
 fn forgotten(line: &str) -> Option<usize> {
