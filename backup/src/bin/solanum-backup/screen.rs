@@ -1,15 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::rc::Rc;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use solanum_backup::location::Prompt;
 use solanum_backup::restic::{Backup, Entry, Restic};
 use solanum_backup::settings::{Every, Settings};
 use solanum_backup::status::Status as Seen;
-use solanum_backup::{location, progress, schedule, setup, units};
+use solanum_backup::{location, progress, schedule, units};
 use solanum_common::events::Events;
 use solanum_common::status::Status;
 use solanum_common::tui::{self, Page, Row, Screen};
@@ -89,22 +87,9 @@ fn follow(screen: &mut Screen, title: &str, args: &[&str]) {
 fn located(value: &str, screen: &mut Screen, kept: &Kept) {
     let home = paths::home();
     let location = location::absolute(value.trim(), &home, &home);
-    let made = {
-        let mut ask = |prompt: &Prompt| screen.password(&t(prompt.label, &[])).ok().flatten();
-        setup::set_up(&location, &mut ask, false)
-    };
+    let title = t("Where backups go", &[]);
+    follow(screen, &title, &["init", "--events", "--", &location]);
     kept.forget();
-    match made {
-        Ok(made) if made.password => screen.told(
-            Status::Pass,
-            &t(
-                "Backups go to %s. Keep a copy of the backup password somewhere safe: without it, nobody can open them.",
-                &[&location],
-            ),
-        ),
-        Ok(_) => screen.told(Status::Pass, &t("Backups go to %s", &[&location])),
-        Err(why) => screen.told(Status::Fail, &why),
-    }
 }
 
 fn said(screen: &mut Screen, done: Result<String, String>) {
@@ -127,18 +112,25 @@ fn last(seen: &Seen) -> Row {
 }
 
 fn walk(screen: &mut Screen, restic: &Restic, backup: &Backup, folder: &Path) {
-    let found = match restic.entries(&backup.id, &backup.path(folder)) {
-        Ok(found) => found,
-        Err(why) => {
-            screen.told(Status::Fail, &why);
-            return;
+    let found: Arc<OnceLock<Result<Vec<Entry>, String>>> = Arc::default();
+    let (restic, backup, folder) = (restic.clone(), backup.clone(), folder.to_path_buf());
+    let read = {
+        let (found, restic) = (Arc::clone(&found), restic.clone());
+        let (id, path) = (backup.id.clone(), backup.path(&folder));
+        move || {
+            let _ = found.set(restic.entries(&id, &path));
         }
     };
+    thread::spawn(read);
     let when = print::when(backup.at);
     let title = t("%s in the backup of %s", &[&folder.display(), &when]);
-    let (restic, backup, folder) = (restic.clone(), backup.clone(), folder.to_path_buf());
-    let found = Rc::new(found);
-    let page = Page::new(&title).fill(move || entry_rows(&restic, &backup, &folder, &found));
+    let page = Page::new(&title)
+        .fill(move || match found.get() {
+            None => vec![Row::note(&t("Looking", &[]), "")],
+            Some(Err(why)) => vec![Row::note(why, "").status(Some(Status::Fail))],
+            Some(Ok(found)) => entry_rows(&restic, &backup, &folder, found),
+        })
+        .every(TICK);
     if let Err(error) = screen.open(page) {
         screen.told(Status::Fail, &t("The page can't be shown: %s", &[&error]));
     }
@@ -203,7 +195,7 @@ fn picked(screen: &mut Screen, restic: &Restic, backup: &Backup, entry: &Entry, 
     }
 }
 
-fn entry_rows(restic: &Restic, backup: &Backup, folder: &Path, found: &Rc<Vec<Entry>>) -> Vec<Row> {
+fn entry_rows(restic: &Restic, backup: &Backup, folder: &Path, found: &[Entry]) -> Vec<Row> {
     if found.is_empty() {
         return vec![Row::note(&t("This folder held nothing", &[]), "")];
     }
