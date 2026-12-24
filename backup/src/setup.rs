@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use solanum_common::fs as safe;
@@ -14,6 +14,11 @@ use crate::location::{self, Prompt};
 use crate::restic::{self, Restic};
 use crate::schedule;
 use crate::settings::Settings;
+
+const PASSWORD: Prompt = Prompt {
+    name: "",
+    label: "There are backups there already. Type their password",
+};
 
 pub struct Made {
     pub password: bool,
@@ -94,6 +99,26 @@ fn ready(location: &str, ask: &mut Ask) -> Result<Option<String>, String> {
     typed_keys(location, ask).map(Some)
 }
 
+fn opening(restic: &Restic, ask: &mut Ask, why: String) -> Result<PathBuf, String> {
+    let opens = |path: &PathBuf| restic.with_password(path).exists() == Ok(true);
+    if let Some(earlier) = files::earlier_passwords().into_iter().find(opens) {
+        return Ok(earlier);
+    }
+    let Some(text) = ask(&PASSWORD).filter(|text| plain(text)) else {
+        return Err(why);
+    };
+    let typed = files::typed_password();
+    save(&typed, &format!("{text}\n"))?;
+    if opens(&typed) {
+        return Ok(typed);
+    }
+    let _ = fs::remove_file(&typed);
+    Err(t(
+        "That password doesn't open the backups at %s",
+        &[&restic.location],
+    ))
+}
+
 fn put_back(path: &Path, before: Option<Vec<u8>>) {
     let done = match before {
         Some(data) => safe::install(path, &data, 0o600),
@@ -126,16 +151,31 @@ fn create(restic: &Restic, plain: bool) -> Result<(), String> {
     Err(restic::failed(&output, &restic.location))
 }
 
-fn switch(settings: &mut Settings, location: &str, keys: Option<String>) -> Result<(), String> {
-    let before = fs::read(files::keys()).ok();
+fn switch(
+    settings: &mut Settings,
+    location: &str,
+    keys: Option<String>,
+    password: Option<PathBuf>,
+    made: bool,
+) -> Result<(), String> {
+    let before = [files::keys(), files::password()].map(|path| (fs::read(&path).ok(), path));
     let done = (|| {
         if let Some(keys) = keys {
             safe::install(&files::keys(), keys.as_bytes(), 0o600)?;
         }
+        if let Some(password) = password {
+            if !made {
+                files::keep_password()?;
+            }
+            safe::install(&files::password(), &fs::read(password)?, 0o600)?;
+        }
         settings.set("location", location)
     })();
+    let _ = fs::remove_file(files::typed_password());
     done.map_err(|error: io::Error| {
-        put_back(&files::keys(), before);
+        for (data, path) in before {
+            put_back(&path, data);
+        }
         error.to_string()
     })
 }
@@ -158,13 +198,17 @@ pub fn set_up(location: &str, ask: &mut Ask, plain: bool) -> Result<Made, String
         if let Some(keys) = &keys {
             restic = restic.with_keys(keys);
         }
-        let exists = restic.exists()?;
+        let (exists, password) = match restic.exists() {
+            Ok(exists) => (exists, None),
+            Err(why) => (true, Some(opening(&restic, ask, why)?)),
+        };
         if !exists {
             create(&restic, plain)?;
         }
-        switch(&mut settings, location, keys)?;
+        let new = password.is_none() && made;
+        switch(&mut settings, location, keys, password, made)?;
         Ok(Made {
-            password: made,
+            password: new,
             created: !exists,
         })
     })();

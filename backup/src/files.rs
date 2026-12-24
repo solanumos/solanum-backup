@@ -17,6 +17,36 @@ pub fn password() -> PathBuf {
     folder().join("password")
 }
 
+pub fn typed_password() -> PathBuf {
+    folder().join("password.typed")
+}
+
+fn passwords() -> PathBuf {
+    folder().join("passwords")
+}
+
+pub fn earlier_passwords() -> Vec<PathBuf> {
+    let found = fs::read_dir(passwords()).into_iter().flatten().flatten();
+    found.map(|entry| entry.path()).collect()
+}
+
+pub fn keep_password() -> io::Result<()> {
+    let now = fs::read(password())?;
+    let earlier = earlier_passwords();
+    if earlier
+        .iter()
+        .any(|path| fs::read(path).is_ok_and(|kept| kept == now))
+    {
+        return Ok(());
+    }
+    fs::create_dir_all(passwords())?;
+    let mut number = earlier.len() + 1;
+    while passwords().join(number.to_string()).exists() {
+        number += 1;
+    }
+    safe::install(&passwords().join(number.to_string()), &now, 0o600)
+}
+
 pub fn keys() -> PathBuf {
     folder().join("keys")
 }

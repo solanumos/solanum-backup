@@ -30,6 +30,7 @@ const WAITING: &str = "repo already locked, waiting up to";
 pub struct Restic {
     pub location: String,
     keys: Vec<(String, String)>,
+    password: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,6 +169,7 @@ impl Restic {
         Restic {
             location: location.to_string(),
             keys: location::keys(&saved_keys()),
+            password: files::password(),
         }
     }
 
@@ -176,10 +178,17 @@ impl Restic {
         self
     }
 
+    pub fn with_password(&self, password: &Path) -> Restic {
+        Restic {
+            password: password.to_path_buf(),
+            ..self.clone()
+        }
+    }
+
     pub fn env(&self) -> Vec<(OsString, OsString)> {
         let mut env: Vec<(OsString, OsString)> = vec![
             ("RESTIC_REPOSITORY".into(), self.location.clone().into()),
-            ("RESTIC_PASSWORD_FILE".into(), files::password().into()),
+            ("RESTIC_PASSWORD_FILE".into(), self.password.clone().into()),
             ("RESTIC_REPOSITORY_FILE".into(), OsString::new()),
             ("RESTIC_PASSWORD_COMMAND".into(), OsString::new()),
             ("RESTIC_PASSWORD".into(), OsString::new()),
