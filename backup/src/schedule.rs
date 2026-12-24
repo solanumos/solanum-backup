@@ -4,6 +4,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use solanum_common::bus::Bus;
 use solanum_common::bus::dunst::{Dunst, Notice, Urgency};
+use solanum_common::bus::network::{NetworkManager, State};
 use solanum_common::bus::upower::Upower;
 use solanum_common::log;
 use solanum_common::words::t;
@@ -54,6 +55,13 @@ pub fn moved(from_another: bool) {
     if from_another {
         note("moved", time::now());
     }
+}
+
+pub fn offline(location: &str) -> bool {
+    location::remote(location)
+        && Bus::system()
+            .and_then(|bus| NetworkManager::new(&bus).state())
+            .is_ok_and(|state| !matches!(state, State::Unknown | State::Site | State::Online))
 }
 
 pub fn due(last: Option<i64>, now: i64, every: Every) -> bool {
