@@ -123,7 +123,7 @@ pub fn scheduled() -> ExitCode {
             if ran.ok() {
                 return ExitCode::SUCCESS;
             }
-            if !ran.stopped {
+            if !ran.stopped && ran.code != Some(restic::LOCKED) {
                 failed_today(now, &ran.why(&where_to));
             }
             code = ExitCode::FAILURE;
