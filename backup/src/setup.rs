@@ -241,6 +241,7 @@ pub fn set_up(location: &str, ask: &mut Ask, plain: bool) -> Result<Made, String
     match (set, before) {
         (Ok(made), before) => {
             if before.as_deref() != Some(location) {
+                schedule::moved(before.is_some());
                 if schedule::usb_on() {
                     schedule::usb(false)?;
                     if location::drive(location).is_some() {

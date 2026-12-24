@@ -45,7 +45,15 @@ pub fn noted_today(name: &str, now: i64) -> bool {
 }
 
 pub fn since() -> Option<i64> {
-    time::modified(&units::path(TIMER))
+    let set = time::modified(&units::path(TIMER))?;
+    Some(time::modified(&stamp("moved")).map_or(set, |moved| moved.max(set)))
+}
+
+pub fn moved(from_another: bool) {
+    let _ = fs::remove_file(stamp("last"));
+    if from_another {
+        note("moved", time::now());
+    }
 }
 
 pub fn due(last: Option<i64>, now: i64, every: Every) -> bool {
