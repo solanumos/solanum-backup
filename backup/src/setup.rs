@@ -1,6 +1,8 @@
 use std::env;
+use std::ffi::CString;
 use std::fs;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -119,6 +121,29 @@ fn opening(restic: &Restic, ask: &mut Ask, why: String) -> Result<PathBuf, Strin
     ))
 }
 
+fn writable(location: &str) -> Result<(), String> {
+    let Some(path) = location::path(location).map(Path::new) else {
+        return Ok(());
+    };
+    let Some(there) = path.ancestors().find(|folder| folder.exists()) else {
+        return Ok(());
+    };
+    let Ok(name) = CString::new(there.as_os_str().as_bytes()) else {
+        return Ok(());
+    };
+    if unsafe { libc::access(name.as_ptr(), libc::W_OK | libc::X_OK) } == 0 {
+        return Ok(());
+    }
+    match io::Error::last_os_error().raw_os_error() {
+        Some(libc::EROFS) => Err(restic::only_read(&there.to_string_lossy())),
+        Some(libc::EACCES) => Err(t(
+            "You can't write to %s: make a folder on it that belongs to you, then choose that one",
+            &[&there.display()],
+        )),
+        _ => Ok(()),
+    }
+}
+
 fn put_back(path: &Path, before: Option<Vec<u8>>) {
     let done = match before {
         Some(data) => safe::install(path, &data, 0o600),
@@ -203,6 +228,7 @@ pub fn set_up(location: &str, ask: &mut Ask, plain: bool) -> Result<Made, String
             Err(why) => (true, Some(opening(&restic, ask, why)?)),
         };
         if !exists {
+            writable(location)?;
             create(&restic, plain)?;
         }
         let new = password.is_none() && (made || before.is_none());

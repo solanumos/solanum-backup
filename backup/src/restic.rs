@@ -23,6 +23,7 @@ const MOST: usize = 64 << 20;
 const KEYS: u64 = 64 << 10;
 const PROBE: u64 = 120;
 const FULL: &str = "no space left on device";
+const ONLY_READ: &str = "read-only file system";
 const ALREADY_LOCKED: &str = "repository is already locked";
 const WAITING: &str = "repo already locked, waiting up to";
 
@@ -111,6 +112,19 @@ pub fn waiting(line: &str) -> bool {
     line.starts_with(WAITING)
 }
 
+pub fn only_read(place: &str) -> String {
+    t(
+        "%s can only be read, not written to: take the drive out, plug it in again and try once more",
+        &[&place],
+    )
+}
+
+fn unwritable(errors: &str, location: &str) -> bool {
+    let place = location::path(location).unwrap_or_default();
+    told(errors)
+        .is_some_and(|text| !place.is_empty() && text.contains(place) && text.ends_with(ONLY_READ))
+}
+
 pub fn full(errors: &str) -> bool {
     errors.contains(FULL)
 }
@@ -121,6 +135,9 @@ pub fn why(code: Option<i32>, errors: &str, location: &str) -> String {
             "The backup location is full: free some room there, or prune old backups",
             &[],
         );
+    }
+    if unwritable(errors, location) {
+        return only_read(location);
     }
     match code {
         Some(NO_REPOSITORY) if !location::reachable(location) => t(
