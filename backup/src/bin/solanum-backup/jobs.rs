@@ -456,29 +456,6 @@ pub fn plain(args: &[&str]) -> ExitCode {
     code(&ran, false)
 }
 
-fn watched(
-    voice: &Voice,
-    args: &[&str],
-    busy: &str,
-    through: Option<i32>,
-    heard: &mut dyn FnMut(Said),
-) -> Result<(Ran, String), ExitCode> {
-    let restic = Restic::open().map_err(|why| voice.refused(&why))?;
-    voice.busy(busy);
-    let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-    let ran = work::run(&restic, &args, voice.shown(), heard);
-    if ran.stopped {
-        voice.result(&t("It was stopped", &[]), &[], "SKIP");
-        return Err(ExitCode::from(STOPPED));
-    }
-    let errors = number(ran.summary.as_ref(), "num_errors");
-    let let_through = through.is_some() && ran.code == through;
-    if !ran.ok() && errors == 0 && !let_through {
-        return Err(voice.refused(&ran.why(&restic.location)));
-    }
-    Ok((ran, restic.location))
-}
-
 fn log(voice: &Voice, text: &str) {
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
         voice.say(&Event::new(Kind::Log, line));
@@ -571,8 +548,13 @@ fn forgotten(line: &str) -> Option<usize> {
 }
 
 pub fn prune(events: bool) -> ExitCode {
+    let voice = Voice::new(events);
+    let restic = match Restic::open() {
+        Ok(restic) => restic,
+        Err(why) => return voice.refused(&why),
+    };
     let [daily, weekly, monthly] = Settings::read().kept().map(|count| count.to_string());
-    let args = [
+    let forget = [
         "forget",
         "--keep-daily",
         &daily,
@@ -580,28 +562,27 @@ pub fn prune(events: bool) -> ExitCode {
         &weekly,
         "--keep-monthly",
         &monthly,
-        "--prune",
     ];
-    let voice = Voice::new(events);
-    if !voice.speaks() {
-        return plain(&args);
-    }
     let mut gone = 0;
-    let busy = t("Deleting the backups past what's kept", &[]);
-    let ran = watched(&voice, &args, &busy, None, &mut |said| {
+    let mut heard = |said| {
         if let Said::Other(line) = said {
             match forgotten(&line) {
                 Some(count) => gone += count,
                 None => log(&voice, &line),
             }
         }
-    });
-    let (ran, location) = match ran {
-        Ok(both) => both,
-        Err(code) => return code,
     };
+    let busy = t("Deleting the backups past what's kept", &[]);
+    let mut ran = step(&voice, &restic, &forget, &busy, &mut heard);
+    if ran.ok() {
+        let busy = t("Freeing the room only they took", &[]);
+        ran = step(&voice, &restic, &["prune"], &busy, &mut heard);
+    }
     if !ran.ok() {
-        return voice.refused(&ran.why(&location));
+        return ended(&voice, &ran, &ran.why(&restic.location));
+    }
+    if !voice.speaks() {
+        return code(&ran, events);
     }
     let text = match gone {
         0 => t("Nothing was past what's kept", &[]),
