@@ -1,40 +1,72 @@
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::Duration;
 
 use solanum_backup::location::Prompt;
 use solanum_backup::restic::{Backup, Entry, Restic};
 use solanum_backup::settings::{Every, Settings};
 use solanum_backup::status::Status as Seen;
-use solanum_backup::{location, progress, schedule, setup, time, units};
+use solanum_backup::{location, progress, schedule, setup, units};
 use solanum_common::events::Events;
-use solanum_common::paths;
-use solanum_common::privilege;
 use solanum_common::status::Status;
 use solanum_common::tui::{self, Page, Row, Screen};
 use solanum_common::words::t;
+use solanum_common::{paths, print, privilege};
 
 const LONGEST: Duration = Duration::from_secs(24 * 60 * 60);
+const TICK: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
-struct Kept {
-    backups: RefCell<Option<Result<Vec<Backup>, String>>>,
+struct Found {
+    looks: u64,
+    looking: bool,
+    backups: Option<Result<Vec<Backup>, String>>,
+    seen: Option<Arc<Seen>>,
 }
 
+#[derive(Clone, Default)]
+struct Kept(Arc<Mutex<Found>>);
+
 impl Kept {
-    fn forget(&self) {
-        self.backups.replace(None);
+    fn found(&self) -> MutexGuard<'_, Found> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn backups(&self, restic: &Restic) -> Result<Vec<Backup>, String> {
-        if let Some(found) = self.backups.borrow().as_ref() {
-            return found.clone();
+    fn seen(&self) -> Arc<Seen> {
+        let mut found = self.found();
+        let seen = found.seen.get_or_insert_with(|| Arc::new(Seen::read()));
+        Arc::clone(seen)
+    }
+
+    fn changed(&self) {
+        self.found().seen = None;
+    }
+
+    fn forget(&self) {
+        let mut found = self.found();
+        *found = Found {
+            looks: found.looks + 1,
+            ..Found::default()
+        };
+    }
+
+    fn backups(&self, restic: &Restic) -> Option<Result<Vec<Backup>, String>> {
+        let mut found = self.found();
+        if !found.looking {
+            found.looking = true;
+            let (kept, restic, at) = (self.clone(), restic.clone(), found.looks);
+            thread::spawn(move || {
+                let read = restic.backups();
+                let mut found = kept.found();
+                if found.looks == at {
+                    found.backups = Some(read);
+                }
+            });
         }
-        let found = restic.backups();
-        self.backups.replace(Some(found.clone()));
-        found
+        found.backups.clone()
     }
 }
 
@@ -47,7 +79,10 @@ fn follow(screen: &mut Screen, title: &str, args: &[&str]) {
         Ok(events) => {
             let _ = screen.follow(title, events);
         }
-        Err(error) => screen.notice(&t("solanum-backup couldn't start: %s", &[&error])),
+        Err(error) => screen.told(
+            Status::Fail,
+            &t("solanum-backup couldn't start: %s", &[&error]),
+        ),
     }
 }
 
@@ -60,54 +95,65 @@ fn located(value: &str, screen: &mut Screen, kept: &Kept) {
     };
     kept.forget();
     match made {
-        Ok(made) if made.password => screen.notice(&t(
-            "Backups go to %s. Keep a copy of the backup password somewhere safe.",
-            &[&location],
-        )),
-        Ok(_) => screen.notice(&t("Backups go to %s", &[&location])),
-        Err(why) => screen.notice(&why),
+        Ok(made) if made.password => screen.told(
+            Status::Pass,
+            &t(
+                "Backups go to %s. Keep a copy of the backup password somewhere safe: without it, nobody can open them.",
+                &[&location],
+            ),
+        ),
+        Ok(_) => screen.told(Status::Pass, &t("Backups go to %s", &[&location])),
+        Err(why) => screen.told(Status::Fail, &why),
     }
 }
 
 fn said(screen: &mut Screen, done: Result<String, String>) {
     match done {
-        Ok(text) | Err(text) => screen.notice(&text),
+        Ok(text) => screen.told(Status::Pass, &text),
+        Err(text) => screen.told(Status::Fail, &text),
     }
 }
 
-fn last_words(seen: &Seen) -> String {
-    match seen.last {
-        Some(last) => time::when(last),
-        None => t("None yet", &[]),
-    }
+fn last(seen: &Seen) -> Row {
+    let (when, status) = match (seen.last, seen.stale) {
+        (Some(last), true) => (
+            t("%s, more than a week ago", &[&print::when(last)]),
+            Some(Status::Warn),
+        ),
+        (Some(last), false) => (print::when(last), Some(Status::Pass)),
+        (None, _) => (t("None yet", &[]), None),
+    };
+    Row::note(&t("Last backup", &[]), &when).status(status)
 }
 
 fn walk(screen: &mut Screen, restic: &Restic, backup: &Backup, folder: &Path) {
-    let backed = location::backed(folder, &paths::home(), &backup.paths);
-    let found = match restic.entries(&backup.id, &backed) {
+    let found = match restic.entries(&backup.id, &backup.path(folder)) {
         Ok(found) => found,
         Err(why) => {
-            screen.notice(&why);
+            screen.told(Status::Fail, &why);
             return;
         }
     };
-    let when = time::when(backup.at);
+    let when = print::when(backup.at);
     let title = t("%s in the backup of %s", &[&folder.display(), &when]);
     let (restic, backup, folder) = (restic.clone(), backup.clone(), folder.to_path_buf());
     let found = Rc::new(found);
     let page = Page::new(&title).fill(move || entry_rows(&restic, &backup, &folder, &found));
     if let Err(error) = screen.open(page) {
-        screen.notice(&t("The screen didn't work: %s", &[&error]));
+        screen.told(Status::Fail, &t("The page can't be shown: %s", &[&error]));
     }
 }
 
 fn put(screen: &mut Screen, backup: &Backup, path: &Path, copy: bool) {
     let shown = path.to_string_lossy();
     if shown.contains('\u{fffd}') {
-        screen.notice(&t(
-            "restic can't show this name as it is, so it can't be put back from here: put back the folder it's in",
-            &[],
-        ));
+        screen.told(
+            Status::Fail,
+            &t(
+                "restic can't show this name as it is, so it can't be put back from here: put back the folder it's in",
+                &[],
+            ),
+        );
         return;
     }
     let mut args = vec!["restore-path", &backup.id, &shown];
@@ -121,8 +167,8 @@ fn put(screen: &mut Screen, backup: &Backup, path: &Path, copy: bool) {
 fn picked(screen: &mut Screen, restic: &Restic, backup: &Backup, entry: &Entry, path: &Path) {
     let (open, back, copy) = (
         t("Open", &[]),
-        t("Put back", &[]),
-        t("Put back as a copy", &[]),
+        t("Put it back", &[]),
+        t("Put it back as a copy", &[]),
     );
     let mut items = Vec::new();
     if entry.kind == "dir" {
@@ -134,13 +180,14 @@ fn picked(screen: &mut Screen, restic: &Restic, backup: &Backup, entry: &Entry, 
         "link" => t("A link", &[]),
         _ => t(
             "%s, changed %s",
-            &[&progress::size(entry.size), &time::when(entry.at)],
+            &[&progress::size(entry.size), &print::when(entry.at)],
         ),
     };
     let lines = [
         what.as_str(),
+        "",
         &t(
-            "Put back keeps what's there now beside it; a copy goes beside what's there now",
+            "Put back, it takes its old place, and what's there now stays beside it. A copy goes beside what's there now.",
             &[],
         ),
     ];
@@ -158,60 +205,34 @@ fn picked(screen: &mut Screen, restic: &Restic, backup: &Backup, entry: &Entry, 
 
 fn entry_rows(restic: &Restic, backup: &Backup, folder: &Path, found: &Rc<Vec<Entry>>) -> Vec<Row> {
     if found.is_empty() {
-        return vec![Row::note(
-            &t("Empty", &[]),
-            &t("This folder held nothing", &[]),
-        )];
+        return vec![Row::note(&t("This folder held nothing", &[]), "")];
     }
     found
         .iter()
         .map(|entry| {
             let path: PathBuf = folder.join(&entry.name);
-            let (label, press) = match entry.kind {
-                "dir" => (format!("{}/", entry.name), t("Open", &[])),
-                _ => (entry.name.clone(), t("Put back", &[])),
+            let (label, size) = match entry.kind {
+                "dir" => (format!("{}/", entry.name), String::new()),
+                _ => (entry.name.clone(), progress::size(entry.size)),
             };
+            let detail = format!("{size:>10}  {}", print::when(entry.at));
             let (restic, backup, entry) = (restic.clone(), backup.clone(), entry.clone());
-            Row::button(&label, &press)
+            Row::opens(&label)
+                .detail(&detail)
                 .on_change(move |_, screen| picked(screen, &restic, &backup, &entry, &path))
         })
         .collect()
 }
 
-fn rows(kept: &Rc<Kept>) -> Vec<Row> {
-    let settings = Settings::read();
-    let location = settings.location();
-    let mut rows = Vec::new();
-    let held = Rc::clone(kept);
-    rows.push(
-        Row::text(
-            &t("Where backups go", &[]),
-            location.as_deref().unwrap_or(""),
-        )
-        .help(&t("A folder, a USB drive, s3:, b2: or rclone:", &[]))
-        .on_change(move |value, screen| located(value, screen, &held)),
-    );
-    let Some(location) = location else {
-        rows.push(Row::note(
-            &t("Backups", &[]),
-            &t("Type where backups go to start", &[]),
-        ));
-        return rows;
-    };
-    let seen = Seen::read();
-    let status = seen.stale.then_some(Status::Warn);
-    rows.push(Row::note(&t("Last backup", &[]), &last_words(&seen)).status(status));
-    let held = Rc::clone(kept);
-    rows.push(
-        Row::button(&t("Back up now", &[]), &t("Start", &[])).on_change(move |_, screen| {
-            follow(
-                screen,
-                &t("Backing up your home folder", &[]),
-                &["run", "--events"],
-            );
-            held.forget();
-        }),
-    );
+fn place(location: &str, kept: &Kept) -> Row {
+    let held = kept.clone();
+    let help = "A folder, a USB drive, or a place online that starts with s3:, b2: or rclone:";
+    Row::text(&t("Where backups go", &[]), location)
+        .help(&t(help, &[]))
+        .on_change(move |value, screen| located(value, screen, &held))
+}
+
+fn by_itself(kept: &Kept, settings: &Settings, seen: &Seen, location: &str) -> Vec<Row> {
     let choices = [
         ("off", t("Off", &[])),
         ("daily", t("Once a day", &[])),
@@ -221,51 +242,90 @@ fn rows(kept: &Rc<Kept>) -> Vec<Row> {
         .iter()
         .map(|(value, label)| (*value, label.as_str()))
         .collect();
+    let set = |change: fn(&str) -> Result<String, String>| {
+        let held = kept.clone();
+        move |value: &str, screen: &mut Screen| {
+            said(screen, change(value));
+            held.changed();
+        }
+    };
     let every = seen.schedule.map_or("off", Every::word);
-    rows.push(
-        Row::choice(&t("Back up by itself", &[]), &choices, every).on_change(|value, screen| {
-            let done = match Every::named(value) {
-                Some(every) => schedule::set(every),
-                None => schedule::off(),
-            };
-            said(screen, done);
-        }),
-    );
-    rows.push(
-        Row::toggle(&t("On battery too", &[]), settings.battery())
+    let mut rows = vec![
+        Row::choice(&t("Back up by itself", &[]), &choices, every)
             .help(&t(
-                "Back up by itself when the computer isn't on the charger",
+                "While the computer is on and plugged in. A week without one is told",
                 &[],
             ))
-            .on_change(|value, screen| said(screen, schedule::battery(value == "yes"))),
-    );
-    if location::drive(&location).is_some() {
+            .on_change(set(|value| match Every::named(value) {
+                Some(every) => schedule::set(every),
+                None => schedule::off(),
+            })),
+        Row::toggle(&t("On battery too", &[]), settings.battery())
+            .help(&t(
+                "A backup works the disk, so it uses up the battery sooner",
+                &[],
+            ))
+            .on_change(set(|value| schedule::battery(value == "yes"))),
+    ];
+    if location::drive(location).is_some() {
         rows.push(
             Row::toggle(&t("When the drive is plugged in", &[]), seen.usb)
-                .on_change(|value, screen| said(screen, schedule::usb(value == "yes"))),
+                .on_change(set(|value| schedule::usb(value == "yes"))),
         );
     }
-    rows.push(
-        Row::button(&t("Backup password", &[]), &t("Show", &[])).on_change(|_, screen| {
+    rows
+}
+
+fn password() -> Row {
+    Row::button(&t("Backup password", &[]), &t("Show", &[]))
+        .help(&t(
+            "Keep a copy somewhere safe: without it nobody can read the backups",
+            &[],
+        ))
+        .on_change(|_, screen| {
             let root = privilege::root("backup").verb("password", &[]);
             if let Err(error) = screen.follow_root(&t("The backup password", &[]), root) {
-                screen.notice(&t("Can't start backup-helper: %s", &[&error]));
+                screen.told(Status::Fail, &t("Can't start backup-helper: %s", &[&error]));
             }
+        })
+}
+
+fn rows(kept: &Kept) -> Vec<Row> {
+    let settings = Settings::read();
+    let Some(location) = settings.location() else {
+        let none = t("There are no backups yet: say where they go first", &[]);
+        return vec![Row::note(&none, ""), place("", kept)];
+    };
+    let seen = kept.seen();
+    let held = kept.clone();
+    let mut rows = vec![
+        last(&seen),
+        Row::button(&t("Back up now", &[]), &t("Start", &[])).on_change(move |_, screen| {
+            follow(
+                screen,
+                &t("Backing up your home folder", &[]),
+                &["run", "--events"],
+            );
+            held.forget();
         }),
-    );
+        Row::heading(&t("By itself", &[])),
+    ];
+    rows.extend(by_itself(kept, &settings, &seen, &location));
+    rows.push(Row::heading(&t("Where they go", &[])));
+    rows.extend([place(&location, kept), password()]);
+    rows.push(Row::heading(&t("Put something back from", &[])));
     let restic = Restic::at(&location);
-    let heading = t("Backups", &[]);
     match kept.backups(&restic) {
-        Err(why) => rows.push(Row::note(&heading, &why)),
-        Ok(found) if found.is_empty() => {
-            rows.push(Row::note(&heading, &t("There are no backups yet", &[])))
+        None => rows.push(Row::note(&t("Looking", &[]), "")),
+        Some(Err(why)) => rows.push(Row::note(&why, "").status(Some(Status::Fail))),
+        Some(Ok(found)) if found.is_empty() => {
+            rows.push(Row::note(&t("There are no backups yet", &[]), ""))
         }
-        Ok(found) => {
+        Some(Ok(found)) => {
             for backup in found {
                 let restic = restic.clone();
-                let label = time::when(backup.at);
                 rows.push(
-                    Row::button(&label, &t("Open", &[]))
+                    Row::opens(&print::when(backup.at))
                         .on_change(move |_, screen| walk(screen, &restic, &backup, &paths::home())),
                 );
             }
@@ -275,8 +335,14 @@ fn rows(kept: &Rc<Kept>) -> Vec<Row> {
 }
 
 pub fn open() -> ExitCode {
-    let kept = Rc::new(Kept::default());
-    let page = Page::new(&t("Backups", &[])).fill(move || rows(&kept));
+    let kept = Kept::default();
+    let page = Page::new(&t("Backups", &[]))
+        .about(&t(
+            "Your home folder, kept somewhere else and encrypted",
+            &[],
+        ))
+        .fill(move || rows(&kept))
+        .every(TICK);
     match tui::run(page) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

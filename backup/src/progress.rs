@@ -1,4 +1,5 @@
 use serde_json::{Map, Value};
+pub use solanum_common::print::size;
 use solanum_common::words::t;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -15,7 +16,7 @@ pub enum Said {
     Summary(Map<String, Value>),
     Problem { item: String, text: String },
     Ended(String),
-    Other,
+    Other(String),
 }
 
 pub fn number(object: &Map<String, Value>, key: &str) -> u64 {
@@ -24,7 +25,7 @@ pub fn number(object: &Map<String, Value>, key: &str) -> u64 {
 
 pub fn said(line: &str) -> Said {
     let Ok(Value::Object(object)) = serde_json::from_str::<Value>(line) else {
-        return Said::Other;
+        return Said::Other(line.to_string());
     };
     let text = |value: Option<&Value>| value.and_then(Value::as_str).unwrap_or("").to_string();
     match object.get("message_type").and_then(Value::as_str) {
@@ -47,25 +48,14 @@ pub fn said(line: &str) -> Said {
         Some("summary") => Said::Summary(object),
         Some("error") => Said::Problem {
             item: text(object.get("item")),
-            text: text(object.get("error").and_then(|error| error.get("message"))),
+            text: text(match object.get("error") {
+                Some(error) => error.get("message"),
+                None => object.get("message"),
+            }),
         },
         Some("exit_error") => Said::Ended(text(object.get("message"))),
-        _ => Said::Other,
+        _ => Said::Other(line.to_string()),
     }
-}
-
-pub fn size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["kB", "MB", "GB", "TB", "PB"];
-    if bytes < 1000 {
-        return t("%d bytes", &[&bytes]);
-    }
-    let mut value = bytes as f64 / 1000.0;
-    let mut unit = 0;
-    while value >= 999.95 && unit + 1 < UNITS.len() {
-        value /= 1000.0;
-        unit += 1;
-    }
-    format!("{value:.1} {}", UNITS[unit])
 }
 
 pub fn span(seconds: u64) -> String {

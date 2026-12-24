@@ -15,7 +15,7 @@ use crate::settings::{Every, Settings};
 use crate::time;
 use crate::units::{self, SERVICE, TIMER, USB};
 
-pub const APP: &str = "solanum-backup";
+pub const APP: &str = "Backup";
 const DAY: i64 = 20 * 3600;
 const HOUR: i64 = 50 * 60;
 const WEEK: i64 = 7 * 24 * 3600;

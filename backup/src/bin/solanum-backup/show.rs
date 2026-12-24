@@ -6,8 +6,8 @@ use solanum_backup::restic::{self, Backup, Restic};
 use solanum_backup::settings::{self, Every, Settings};
 use solanum_backup::status::Status;
 use solanum_backup::{location, schedule, time};
-use solanum_common::paths;
 use solanum_common::words::t;
+use solanum_common::{paths, print};
 
 use crate::jobs;
 
@@ -16,6 +16,10 @@ fn opened() -> Result<Restic, ExitCode> {
 }
 
 pub fn list(json: bool) -> ExitCode {
+    if json && Settings::read().location().is_none() {
+        println!("[]");
+        return ExitCode::SUCCESS;
+    }
     let restic = match opened() {
         Ok(restic) => restic,
         Err(code) => return code,
@@ -39,16 +43,23 @@ pub fn list(json: bool) -> ExitCode {
     if json {
         let all: Vec<Value> = found
             .iter()
-            .map(|backup| json!({"id": backup.id, "time": time::stamp(backup.at), "paths": named(backup)}))
+            .map(|backup| {
+                json!({"id": backup.id, "time": time::stamp(backup.at),
+                    "when": print::when(backup.at), "paths": named(backup)})
+            })
             .collect();
         println!("{}", Value::Array(all));
     } else if found.is_empty() {
         println!("{}", t("There are no backups yet", &[]));
     } else {
-        for backup in &found {
-            let paths = named(backup).join(", ");
-            println!("{}  {}  {paths}", backup.id, time::stamp(backup.at));
-        }
+        let rows = found.iter().map(|backup| {
+            let when = match print::lit() {
+                true => print::when(backup.at),
+                false => time::stamp(backup.at),
+            };
+            vec![backup.id.clone(), when, named(backup).join(", ")]
+        });
+        print::columns(0, &rows.collect::<Vec<_>>());
     }
     ExitCode::SUCCESS
 }
@@ -65,7 +76,17 @@ pub fn files(id: &str, folder: &str) -> ExitCode {
         Ok(restic) => restic,
         Err(code) => return code,
     };
-    match restic.entries(id, &restic.backed(id, folder)) {
+    let listed = restic.entries(id, folder).and_then(|found| {
+        if !found.is_empty() {
+            return Ok(found);
+        }
+        let backed = restic.backed(id, folder);
+        if backed == location::clean(folder) {
+            return Ok(found);
+        }
+        restic.entries(id, &backed)
+    });
+    match listed {
         Ok(found) => {
             let all: Vec<Value> = found
                 .iter()
@@ -80,9 +101,34 @@ pub fn files(id: &str, folder: &str) -> ExitCode {
     }
 }
 
+fn state(seen: &Status) -> Value {
+    let Some(location) = &seen.location else {
+        return json!({"id": "last", "mark": "not-run", "label": t("There are no backups yet", &[]),
+            "detail": t("Choose where they go, then back up", &[])});
+    };
+    let label = match seen.last {
+        Some(last) => t("The last backup: %s", &[&print::when(last)]),
+        None => t("Nothing is backed up yet", &[]),
+    };
+    let detail = match seen.stale {
+        true => t(
+            "It goes to %s. That's more than a week without one",
+            &[location],
+        ),
+        false => t("It goes to %s", &[location]),
+    };
+    let mark = match (seen.last, seen.stale) {
+        (_, true) => "warn",
+        (Some(_), _) => "pass",
+        (None, _) => "not-run",
+    };
+    json!({"id": "last", "mark": mark, "label": label, "detail": detail})
+}
+
 pub fn status() -> ExitCode {
     let seen = Status::read();
     let shown = json!({
+        "state": [state(&seen)],
         "location": seen.location.unwrap_or_default(),
         "schedule": seen.schedule.map_or("off", Every::word),
         "usb": seen.usb,

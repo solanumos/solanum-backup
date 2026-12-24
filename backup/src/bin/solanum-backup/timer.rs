@@ -21,7 +21,7 @@ pub fn every(word: &str) -> ExitCode {
     match (word, Every::named(word)) {
         ("off", _) => said(schedule::off()),
         (_, Some(every)) => said(schedule::set(every)),
-        _ => crate::usage(),
+        _ => crate::misused(&["schedule", word]),
     }
 }
 
@@ -29,7 +29,7 @@ pub fn battery(word: &str) -> ExitCode {
     match word {
         "on" => said(schedule::battery(true)),
         "off" => said(schedule::battery(false)),
-        _ => crate::usage(),
+        _ => crate::misused(&["battery", word]),
     }
 }
 
@@ -38,7 +38,7 @@ pub fn usb(word: &str) -> ExitCode {
         "on" => said(schedule::usb(true)),
         "off" => said(schedule::usb(false)),
         "run" => usb_run(),
-        _ => crate::usage(),
+        _ => crate::misused(&["usb", word]),
     }
 }
 
@@ -52,7 +52,7 @@ fn usb_run() -> ExitCode {
         &t("Leave the drive plugged in", &[]),
         false,
     );
-    let ran = jobs::backup(&restic, false);
+    let ran = jobs::backup(&restic, &jobs::Voice::new(false));
     let finished = time::when(time::now());
     if ran.stopped {
         schedule::notify(&t("Backup stopped", &[]), &t("It didn't finish", &[]), true);
@@ -119,7 +119,7 @@ pub fn scheduled() -> ExitCode {
         let power = settings.battery() || schedule::charger();
         if power && location::reachable(&where_to) {
             let restic = Restic::at(&where_to);
-            let ran = jobs::backup(&restic, false);
+            let ran = jobs::backup(&restic, &jobs::Voice::new(false));
             if ran.ok() {
                 return ExitCode::SUCCESS;
             }

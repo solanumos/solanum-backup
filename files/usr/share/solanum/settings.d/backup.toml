@@ -1,0 +1,308 @@
+[[row]]
+name = "backups.place"
+page = "backups"
+section = "Where they go"
+label = "Where backups go"
+help = "A folder, best on a USB drive, or a place online that starts with `s3:`, `b2:` or `rclone:`"
+keywords = ["location", "usb drive", "external disk", "cloud", "restic", "folder"]
+kind = "text"
+get = ["solanum-backup", "status", "--json"]
+field = "location"
+set = ["solanum-backup", "init", "--events", "--", "{value}"]
+events = true
+
+[[list]]
+name = "backups.state"
+page = "backups"
+section = "Where they go"
+label = "Your home folder"
+help = "All of it but caches and what you've left out, encrypted with a password. Without that password nobody can open them"
+keywords = ["back up now", "copy", "save my files"]
+get = ["solanum-backup", "status", "--json"]
+at = "state"
+
+[list.item]
+id = "id"
+label = "label"
+detail = "detail"
+mark = "mark"
+
+[[list.action]]
+name = "run"
+label = "Back up now"
+whole = true
+run = ["solanum-backup", "run", "--events"]
+events = true
+
+[[list.action]]
+name = "folder"
+label = "Choose a folder"
+whole = true
+asks = "folder"
+question = "The folder your backups go to"
+run = ["solanum-backup", "init", "--events", "--", "{text}"]
+events = true
+
+[[row]]
+name = "backups.schedule"
+page = "backups"
+section = "By itself"
+label = "Back up by itself"
+help = "While the computer is on and plugged in. You're told when there's been none for a week"
+keywords = ["automatic", "timer", "daily", "hourly"]
+kind = "choice"
+when = ["backups.place!="]
+get = ["solanum-backup", "status", "--json"]
+field = "schedule"
+set = ["solanum-backup", "schedule"]
+
+[[row.choice]]
+value = "off"
+label = "No"
+
+[[row.choice]]
+value = "daily"
+label = "Once a day"
+
+[[row.choice]]
+value = "hourly"
+label = "Every hour"
+
+[[row]]
+name = "backups.battery"
+page = "backups"
+section = "By itself"
+label = "On battery too"
+help = "A backup works the disk, so it uses up the battery sooner"
+keywords = ["laptop", "charger"]
+kind = "toggle"
+when = ["backups.schedule=daily", "backups.schedule=hourly"]
+get = ["solanum-backup", "status", "--json"]
+field = "battery"
+
+[[row.choice]]
+value = "yes"
+run = ["solanum-backup", "battery", "on"]
+
+[[row.choice]]
+value = "no"
+run = ["solanum-backup", "battery", "off"]
+
+[[row]]
+name = "backups.usb"
+page = "backups"
+section = "By itself"
+label = "When the backup drive is plugged in"
+help = "For backups on a USB drive. A notice says when you can take it out"
+keywords = ["usb", "drive", "external"]
+kind = "toggle"
+when = ["backups.place!="]
+get = ["solanum-backup", "status", "--json"]
+field = "usb"
+
+[[row.choice]]
+value = "yes"
+run = ["solanum-backup", "usb", "on"]
+
+[[row.choice]]
+value = "no"
+run = ["solanum-backup", "usb", "off"]
+
+[[list]]
+name = "backups.all"
+page = "backups"
+section = "Put back"
+label = "Every backup"
+help = "Put one file or folder back as it was, or a whole backup into a folder"
+keywords = ["restore", "deleted file", "old version", "lost file", "snapshot"]
+empty = "None yet"
+get = ["solanum-backup", "list", "--json"]
+
+[list.item]
+id = "id"
+label = "when"
+detail = "paths"
+value = "id"
+
+[[list.action]]
+name = "put-back"
+label = "Put a file back"
+asks = "text"
+question = "Which file or folder should be as it was on %s? Such as ~/Documents/letter.odt. What's there now stays beside it"
+run = ["solanum-backup", "restore-path", "--events", "--", "{id}", "{text}"]
+events = true
+
+[[list.action]]
+name = "copy"
+label = "Put a copy beside it"
+asks = "text"
+question = "Which file or folder do you want a copy of, as it was on %s? Such as ~/Documents/letter.odt"
+run = ["solanum-backup", "restore-path", "--copy", "--events", "--", "{id}", "{text}"]
+events = true
+
+[[list.action]]
+name = "all"
+label = "Put all of it in a folder"
+asks = "folder"
+question = "The folder for everything from %s"
+run = ["solanum-backup", "restore", "--events", "--", "{id}", "{text}"]
+events = true
+
+[[row]]
+name = "backups.walk"
+page = "backups"
+section = "Put back"
+label = "Browse a backup"
+help = "In a terminal, folder by folder, when you don't know a file's name"
+keywords = ["browse", "find", "files"]
+kind = "button"
+press = "Browse"
+when = ["backups.place!="]
+run = ["x-terminal-emulator", "-e", "solanum-backup", "--tui"]
+
+[[row]]
+name = "backups.daily"
+page = "backups"
+section = "How many are kept"
+label = "Daily ones kept"
+help = "Only Delete the older ones, below, deletes any"
+keywords = ["days", "how many", "old backups"]
+kind = "choice"
+when = ["backups.place!="]
+conf = "backup/backup.conf"
+key = "daily"
+default = "7"
+
+[[row.choice]]
+value = "0"
+label = "None"
+
+[[row.choice]]
+value = "3"
+label = "3"
+
+[[row.choice]]
+value = "7"
+label = "7"
+
+[[row.choice]]
+value = "14"
+label = "14"
+
+[[row.choice]]
+value = "30"
+label = "30"
+
+[[row]]
+name = "backups.weekly"
+page = "backups"
+section = "How many are kept"
+label = "Weekly ones kept"
+help = "One from each of the last weeks, beside the daily ones"
+keywords = ["weeks", "how many", "old backups"]
+kind = "choice"
+when = ["backups.place!="]
+conf = "backup/backup.conf"
+key = "weekly"
+default = "4"
+
+[[row.choice]]
+value = "0"
+label = "None"
+
+[[row.choice]]
+value = "2"
+label = "2"
+
+[[row.choice]]
+value = "4"
+label = "4"
+
+[[row.choice]]
+value = "8"
+label = "8"
+
+[[row]]
+name = "backups.monthly"
+page = "backups"
+section = "How many are kept"
+label = "Monthly ones kept"
+help = "One from each of the last months"
+keywords = ["months", "how many", "old backups"]
+kind = "choice"
+when = ["backups.place!="]
+conf = "backup/backup.conf"
+key = "monthly"
+default = "6"
+
+[[row.choice]]
+value = "0"
+label = "None"
+
+[[row.choice]]
+value = "3"
+label = "3"
+
+[[row.choice]]
+value = "6"
+label = "6"
+
+[[row.choice]]
+value = "12"
+label = "12"
+
+[[row.choice]]
+value = "24"
+label = "24"
+
+[[row]]
+name = "backups.prune"
+page = "backups"
+section = "How many are kept"
+label = "Delete the older ones"
+help = "Those past the numbers above go, and the room only they took is free again"
+keywords = ["prune", "space", "clean up", "full"]
+kind = "button"
+press = "Delete"
+when = ["backups.place!="]
+run = ["solanum-backup", "prune", "--events"]
+events = true
+
+[[row]]
+name = "backups.password"
+page = "backups"
+section = "Password and health"
+label = "The backups' password"
+help = "Write it down somewhere else: without it nobody can read them, not even you"
+keywords = ["key", "encryption", "show"]
+kind = "button"
+press = "Show"
+when = ["backups.place!="]
+run = ["solanum-backup", "password", "--events"]
+events = true
+
+[[row]]
+name = "backups.check"
+page = "backups"
+section = "Password and health"
+label = "Check them for damage"
+help = "Reads the backups through. Worth doing now and then, and after a drive was pulled out early"
+keywords = ["check", "verify", "broken", "corrupt"]
+kind = "button"
+press = "Check"
+when = ["backups.place!="]
+run = ["solanum-backup", "check", "--events"]
+events = true
+
+[[row]]
+name = "backups.keys"
+page = "backups"
+section = "Password and health"
+label = "The online place's keys"
+help = "For when they changed at Amazon, Backblaze or another S3 service"
+keywords = ["s3", "b2", "access key", "cloud"]
+kind = "button"
+press = "Type them again"
+when = ["backups.place!="]
+run = ["solanum-backup", "keys", "--events"]
+events = true
