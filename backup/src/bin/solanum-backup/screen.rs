@@ -21,6 +21,7 @@ const TICK: Duration = Duration::from_millis(400);
 struct Found {
     looks: u64,
     looking: bool,
+    away: bool,
     backups: Option<Result<Vec<Backup>, String>>,
     seen: Option<Arc<Seen>>,
 }
@@ -53,6 +54,11 @@ impl Kept {
 
     fn backups(&self, restic: &Restic) -> Option<Result<Vec<Backup>, String>> {
         let mut found = self.found();
+        if found.away && location::reachable(&restic.location) {
+            found.away = false;
+            found.looking = false;
+            found.backups = None;
+        }
         if !found.looking {
             found.looking = true;
             let (kept, restic, at) = (self.clone(), restic.clone(), found.looks);
@@ -60,6 +66,7 @@ impl Kept {
                 let read = restic.backups();
                 let mut found = kept.found();
                 if found.looks == at {
+                    found.away = read.is_err() && !location::reachable(&restic.location);
                     found.backups = Some(read);
                 }
             });
