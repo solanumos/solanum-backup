@@ -171,6 +171,11 @@ impl Restic {
         }
     }
 
+    pub fn with_keys(mut self, keys: &str) -> Restic {
+        self.keys = location::keys(keys);
+        self
+    }
+
     pub fn env(&self) -> Vec<(OsString, OsString)> {
         let mut env: Vec<(OsString, OsString)> = vec![
             ("RESTIC_REPOSITORY".into(), self.location.clone().into()),

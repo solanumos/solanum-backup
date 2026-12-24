@@ -50,36 +50,48 @@ fn holds_home(location: &str) -> bool {
     path.is_absolute() && real(&paths::home()).starts_with(real(path))
 }
 
-pub fn ask_keys(location: &str, ask: &mut Ask) -> Result<bool, String> {
-    let prompts = location::prompts(location);
-    if prompts.is_empty() {
-        return Ok(false);
-    }
+fn save(path: &Path, text: &str) -> Result<(), String> {
+    files::prepare()
+        .and_then(|()| safe::install(path, text.as_bytes(), 0o600))
+        .map_err(|error| error.to_string())
+}
+
+fn plain(text: &str) -> bool {
+    !text.is_empty() && !text.contains(['\n', '\r', '\0'])
+}
+
+fn typed_keys(location: &str, ask: &mut Ask) -> Result<String, String> {
     let mut typed = String::new();
-    for prompt in prompts {
+    for prompt in location::prompts(location) {
         match ask(prompt) {
-            Some(value) if !value.is_empty() && !value.contains(['\n', '\r', '\0']) => {
+            Some(value) if plain(&value) => {
                 typed.push_str(&format!("{}={value}\n", prompt.name));
             }
             _ => return Err(t("The keys weren't changed", &[])),
         }
     }
-    files::prepare().map_err(|error| error.to_string())?;
-    safe::install(&files::keys(), typed.as_bytes(), 0o600).map_err(|error| error.to_string())?;
+    Ok(typed)
+}
+
+pub fn ask_keys(location: &str, ask: &mut Ask) -> Result<bool, String> {
+    if location::prompts(location).is_empty() {
+        return Ok(false);
+    }
+    save(&files::keys(), &typed_keys(location, ask)?)?;
     Ok(true)
 }
 
-fn ready(location: &str, ask: &mut Ask) -> Result<(), String> {
+fn ready(location: &str, ask: &mut Ask) -> Result<Option<String>, String> {
     if location.starts_with("rclone:") && !installed("rclone") {
         return Err(t(
             "rclone isn't installed: install it with sudo apt install rclone, then set it up with rclone config",
             &[],
         ));
     }
-    if !location::has_keys(&restic::saved_keys(), location) {
-        ask_keys(location, ask)?;
+    if location::has_keys(&restic::saved_keys(), location) {
+        return Ok(None);
     }
-    Ok(())
+    typed_keys(location, ask).map(Some)
 }
 
 fn put_back(path: &Path, before: Option<Vec<u8>>) {
@@ -114,6 +126,20 @@ fn create(restic: &Restic, plain: bool) -> Result<(), String> {
     Err(restic::failed(&output, &restic.location))
 }
 
+fn switch(settings: &mut Settings, location: &str, keys: Option<String>) -> Result<(), String> {
+    let before = fs::read(files::keys()).ok();
+    let done = (|| {
+        if let Some(keys) = keys {
+            safe::install(&files::keys(), keys.as_bytes(), 0o600)?;
+        }
+        settings.set("location", location)
+    })();
+    done.map_err(|error: io::Error| {
+        put_back(&files::keys(), before);
+        error.to_string()
+    })
+}
+
 pub fn set_up(location: &str, ask: &mut Ask, plain: bool) -> Result<Made, String> {
     fits(location)?;
     if holds_home(location) {
@@ -124,37 +150,37 @@ pub fn set_up(location: &str, ask: &mut Ask, plain: bool) -> Result<Made, String
     }
     let mut settings = Settings::read();
     let before = settings.location();
-    let keys_before = fs::read(files::keys()).ok();
-    let password = files::make_password()
-        .map_err(|error| t("The password couldn't be made: %s", &[&error]))?;
     let set = (|| {
-        ready(location, ask)?;
-        settings
-            .set("location", location)
-            .map_err(|error| error.to_string())?;
-        let restic = Restic::at(location);
-        if restic.exists()? {
-            return Ok(false);
+        let keys = ready(location, ask)?;
+        let made = files::make_password()
+            .map_err(|error| t("The password couldn't be made: %s", &[&error]))?;
+        let mut restic = Restic::at(location);
+        if let Some(keys) = &keys {
+            restic = restic.with_keys(keys);
         }
-        create(&restic, plain).map(|()| true)
+        let exists = restic.exists()?;
+        if !exists {
+            create(&restic, plain)?;
+        }
+        switch(&mut settings, location, keys)?;
+        Ok(Made {
+            password: made,
+            created: !exists,
+        })
     })();
-    match set {
-        Ok(created) => {
-            if before.as_deref() != Some(location) && schedule::usb_on() {
-                schedule::usb(false)?;
-                if location::drive(location).is_some() {
-                    schedule::usb(true)?;
+    match (set, before) {
+        (Ok(made), before) => {
+            if before.as_deref() != Some(location) {
+                if schedule::usb_on() {
+                    schedule::usb(false)?;
+                    if location::drive(location).is_some() {
+                        schedule::usb(true)?;
+                    }
                 }
             }
-            Ok(Made { password, created })
+            Ok(made)
         }
-        Err(why) => {
-            let _ = settings.set("location", before.as_deref().unwrap_or(""));
-            put_back(&files::keys(), keys_before);
-            match before {
-                Some(before) => Err(t("%s; backups still go to %s", &[&why, &before])),
-                None => Err(why),
-            }
-        }
+        (Err(why), Some(before)) => Err(t("%s; backups still go to %s", &[&why, &before])),
+        (Err(why), None) => Err(why),
     }
 }
