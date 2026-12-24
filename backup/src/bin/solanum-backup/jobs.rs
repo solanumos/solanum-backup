@@ -355,6 +355,7 @@ pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
     };
     let path = location::clean(asked);
     voice.busy(&t("Putting back %s", &[&path.display()]));
+    put::tidy(&home);
     let work = match put::workspace(&home) {
         Ok(work) => work,
         Err(error) => {
@@ -374,7 +375,7 @@ pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
     let args: Vec<OsString> = vec![
         "restore".into(),
         id.into(),
-        format!("--target={}", work.display()).into(),
+        format!("--target={}", work.path.display()).into(),
         include,
     ];
     let quiet = match voice.shown() {
@@ -383,7 +384,7 @@ pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
     };
     let ran = work::run(&restic, &args, quiet, &mut voice.listener());
     if !ran.ok() || ran.problems > 0 {
-        put::clear(&work);
+        work.clear();
         let (text, status) = if ran.stopped {
             (t("Putting it back was stopped", &[]), "SKIP")
         } else if ran.ok() {
@@ -406,13 +407,13 @@ pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
         }
         return code(&ran, events);
     }
-    let source = work.join(backed.strip_prefix("/").unwrap_or(&backed));
+    let source = work.path.join(backed.strip_prefix("/").unwrap_or(&backed));
     let when = match &backup {
         Some(backup) => time::when(backup.at),
         None => t("backup %s", &[&id]),
     };
     let placed = put::place(&source, &path, &when, copy);
-    put::clear(&work);
+    work.clear();
     let placed = match placed {
         Ok(placed) => placed,
         Err(why) => return voice.refused(&why),

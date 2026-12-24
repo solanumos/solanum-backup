@@ -1,15 +1,24 @@
 use std::ffi::{CString, OsString};
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io;
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use solanum_common::words::t;
 
+const WORK: &str = ".solanum-backup-";
+
 pub struct Placed {
     pub path: PathBuf,
     pub aside: Option<PathBuf>,
+}
+
+pub struct Workspace {
+    pub path: PathBuf,
+    _held: Option<File>,
 }
 
 pub fn beside(path: &Path, words: &str, folder: bool) -> PathBuf {
@@ -80,7 +89,7 @@ fn bring(source: &Path, target: &Path) -> io::Result<()> {
         done => return done,
     }
     let folder = workspace(target.parent().unwrap_or_else(|| Path::new("/")))?;
-    let copy = folder.join("copy");
+    let copy = folder.path.join("copy");
     let copied = Command::new("cp")
         .args(["-a", "--reflink=auto", "-T", "--"])
         .arg(source)
@@ -92,7 +101,7 @@ fn bring(source: &Path, target: &Path) -> io::Result<()> {
         Ok(_) => Err(io::Error::other(t("cp couldn't copy it across", &[]))),
         Err(error) => Err(error),
     };
-    gone(&folder);
+    folder.clear();
     done
 }
 
@@ -139,9 +148,19 @@ pub fn place(source: &Path, path: &Path, when: &str, copy: bool) -> Result<Place
     })
 }
 
-pub fn workspace(home: &Path) -> io::Result<PathBuf> {
+fn hold(folder: &Path) -> Option<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(folder)
+        .ok()?;
+    let held = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
+    held.then_some(file)
+}
+
+pub fn workspace(home: &Path) -> io::Result<Workspace> {
     let mut template = home
-        .join(".solanum-backup-XXXXXX")
+        .join(format!("{WORK}XXXXXX"))
         .into_os_string()
         .into_vec();
     template.push(0);
@@ -150,9 +169,26 @@ pub fn workspace(home: &Path) -> io::Result<PathBuf> {
         return Err(io::Error::last_os_error());
     }
     template.pop();
-    Ok(PathBuf::from(OsString::from_vec(template)))
+    let path = PathBuf::from(OsString::from_vec(template));
+    let held = hold(&path);
+    Ok(Workspace { path, _held: held })
 }
 
-pub fn clear(folder: &Path) {
-    gone(folder);
+pub fn tidy(home: &Path) {
+    for entry in fs::read_dir(home).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let random = name.as_bytes().strip_prefix(WORK.as_bytes());
+        if random.is_some_and(|random| random.len() == 6) {
+            let path = entry.path();
+            if let Some(_held) = hold(&path) {
+                gone(&path);
+            }
+        }
+    }
+}
+
+impl Workspace {
+    pub fn clear(self) {
+        gone(&self.path);
+    }
 }
