@@ -12,12 +12,39 @@ set = ["solanum-backup", "init", "--events", "--", "{value}"]
 events = true
 
 [[list]]
+name = "backups.first"
+page = "backups"
+section = "Where they go"
+label = "Your home folder"
+help = "All of it but caches and what you've left out, encrypted with a password. Without that password nobody can open them"
+keywords = ["copy", "save my files"]
+when = ["backups.place="]
+get = ["solanum-backup", "status", "--json"]
+at = "state"
+
+[list.item]
+id = "id"
+label = "label"
+detail = "detail"
+mark = "mark"
+
+[[list.action]]
+name = "folder"
+label = "Choose a folder"
+whole = true
+asks = "folder"
+question = "The folder your backups go to"
+run = ["solanum-backup", "init", "--events", "--", "{text}"]
+events = true
+
+[[list]]
 name = "backups.state"
 page = "backups"
 section = "Where they go"
 label = "Your home folder"
 help = "All of it but caches and what you've left out, encrypted with a password. Without that password nobody can open them"
 keywords = ["back up now", "copy", "save my files"]
+when = ["backups.place!="]
 get = ["solanum-backup", "status", "--json"]
 at = "state"
 
