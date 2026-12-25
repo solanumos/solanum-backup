@@ -52,7 +52,7 @@ Put back
   mount FOLDER            browse them all as files, until Ctrl+C
 
 Look after them
-  check                   read them through, to find damage
+  check                   look for damage
   keep [DAILY WEEKLY MONTHLY]
                           how many of each stay
   prune                   delete the ones past that
