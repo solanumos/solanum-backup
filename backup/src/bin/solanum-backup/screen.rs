@@ -252,20 +252,24 @@ fn by_itself(kept: &Kept, settings: &Settings, seen: &Seen, location: &str) -> V
     let mut rows = vec![
         Row::choice(&t("Back up by itself", &[]), &choices, every)
             .help(&t(
-                "While the computer is on and plugged in. A week without one is told",
+                "While the computer is on, and on the charger unless On battery too is on. You're told when there's been none for a week",
                 &[],
             ))
             .on_change(set(|value| match Every::named(value) {
                 Some(every) => schedule::set(every),
                 None => schedule::off(),
             })),
-        Row::toggle(&t("On battery too", &[]), settings.battery())
-            .help(&t(
-                "A backup works the disk, so it uses up the battery sooner",
-                &[],
-            ))
-            .on_change(set(|value| schedule::battery(value == "yes"))),
     ];
+    if seen.schedule.is_some() {
+        rows.push(
+            Row::toggle(&t("On battery too", &[]), settings.battery())
+                .help(&t(
+                    "A backup works the disk, so it uses up the battery sooner",
+                    &[],
+                ))
+                .on_change(set(|value| schedule::battery(value == "yes"))),
+        );
+    }
     if location::drive(location).is_some() {
         rows.push(
             Row::toggle(&t("When the drive is plugged in", &[]), seen.usb)
