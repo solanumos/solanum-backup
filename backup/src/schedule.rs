@@ -20,6 +20,7 @@ pub const APP: &str = "Backup";
 const DAY: i64 = 20 * 3600;
 const HOUR: i64 = 50 * 60;
 const WEEK: i64 = 7 * 24 * 3600;
+const AHEAD: i64 = 3600;
 
 pub fn stamp(name: &str) -> PathBuf {
     files::state().join(name)
@@ -69,11 +70,17 @@ pub fn due(last: Option<i64>, now: i64, every: Every) -> bool {
         Every::Daily => DAY,
         Every::Hourly => HOUR,
     };
-    last.is_none_or(|last| now - last >= after)
+    past(last, now).is_none_or(|last| now - last >= after)
+}
+
+fn past(at: Option<i64>, now: i64) -> Option<i64> {
+    at.filter(|at| at - now <= AHEAD)
 }
 
 pub fn stale(last: Option<i64>, since: Option<i64>, now: i64) -> bool {
-    last.or(since).is_some_and(|from| now - from >= WEEK)
+    past(last, now)
+        .or(past(since, now))
+        .is_some_and(|from| now - from >= WEEK)
 }
 
 pub fn schedule() -> Option<Every> {
