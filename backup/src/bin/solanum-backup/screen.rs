@@ -16,6 +16,7 @@ use solanum_common::{paths, print, privilege};
 
 const LONGEST: Duration = Duration::from_secs(24 * 60 * 60);
 const TICK: Duration = Duration::from_millis(400);
+const SHORT: usize = 32;
 
 #[derive(Default)]
 struct Found {
@@ -118,6 +119,24 @@ fn last(seen: &Seen) -> Row {
     Row::note(&t("Last backup", &[]), &when).status(status)
 }
 
+fn from_home(path: &Path) -> String {
+    match path.strip_prefix(paths::home()) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+fn short(text: &str) -> String {
+    let long = text.chars().count();
+    if long <= SHORT {
+        return text.to_string();
+    }
+    let end: String = text.chars().skip(long - SHORT + 1).collect();
+    let at = end.find('/').unwrap_or(0);
+    format!("…{}", &end[at..])
+}
+
 fn walk(screen: &mut Screen, restic: &Restic, backup: &Backup, folder: &Path) {
     let found: Arc<OnceLock<Result<Vec<Entry>, String>>> = Arc::default();
     let (restic, backup, folder) = (restic.clone(), backup.clone(), folder.to_path_buf());
@@ -129,9 +148,13 @@ fn walk(screen: &mut Screen, restic: &Restic, backup: &Backup, folder: &Path) {
         }
     };
     thread::spawn(read);
-    let when = print::when(backup.at);
-    let title = t("%s in the backup of %s", &[&folder.display(), &when]);
+    let title = match folder == paths::home() {
+        true => t("Your home folder", &[]),
+        false => short(&from_home(&folder)),
+    };
+    let from = t("Backup of %s", &[&print::when(backup.at)]);
     let page = Page::new(&title)
+        .state(move || from.clone())
         .fill(move || match found.get() {
             None => vec![Row::note(&t("Looking", &[]), "")],
             Some(Err(why)) => vec![Row::note(why, "").status(Some(Status::Fail))],
@@ -160,7 +183,8 @@ fn put(screen: &mut Screen, backup: &Backup, path: &Path, copy: bool) {
         args.push("--copy");
     }
     args.push("--events");
-    follow(screen, &t("Putting back %s", &[&shown]), &args);
+    let title = t("Putting back %s", &[&short(&from_home(path))]);
+    follow(screen, &title, &args);
 }
 
 fn picked(screen: &mut Screen, restic: &Restic, backup: &Backup, entry: &Entry, path: &Path) {
