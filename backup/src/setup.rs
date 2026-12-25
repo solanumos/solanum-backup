@@ -19,7 +19,7 @@ use crate::settings::Settings;
 
 const PASSWORD: Prompt = Prompt {
     name: "",
-    label: "There are backups there already. Type their password",
+    label: "There are backups there. Type their password",
 };
 
 pub struct Made {
