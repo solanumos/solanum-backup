@@ -30,7 +30,7 @@ mark = "mark"
 
 [[list.action]]
 name = "folder"
-label = "Choose a folder"
+label = "Choose where they go"
 whole = true
 asks = "folder"
 question = "The folder your backups go to"
@@ -63,7 +63,7 @@ events = true
 
 [[list.action]]
 name = "folder"
-label = "Choose a folder"
+label = "Choose where they go"
 whole = true
 asks = "folder"
 question = "The folder your backups go to"
