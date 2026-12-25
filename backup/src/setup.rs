@@ -194,6 +194,7 @@ fn switch(
             }
             safe::install(&files::password(), &fs::read(password)?, 0o600)?;
         }
+        settings.set("mounted", &location::mount_of(location))?;
         settings.set("location", location)
     })();
     let _ = fs::remove_file(files::typed_password());
@@ -214,6 +215,9 @@ pub fn set_up(location: &str, ask: &mut Ask, plain: bool) -> Result<Made, String
         ));
     }
     let mut settings = Settings::read();
+    if location::unmounted(location, &settings.mounted()) {
+        return Err(restic::away(location));
+    }
     let before = settings.location();
     let set = (|| {
         let keys = ready(location, ask)?;

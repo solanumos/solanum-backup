@@ -112,6 +112,13 @@ pub fn waiting(line: &str) -> bool {
     line.starts_with(WAITING)
 }
 
+pub fn away(location: &str) -> String {
+    t(
+        "The backups at %s can't be reached: plug in the drive they're on",
+        &[&location],
+    )
+}
+
 pub fn only_read(place: &str) -> String {
     t(
         "%s can only be read, not written to: take the drive out, plug it in again and try once more",
@@ -140,10 +147,7 @@ pub fn why(code: Option<i32>, errors: &str, location: &str) -> String {
         return only_read(location);
     }
     match code {
-        Some(NO_REPOSITORY) if !location::reachable(location) => t(
-            "The backups at %s can't be reached: plug in the drive they're on",
-            &[&location],
-        ),
+        Some(NO_REPOSITORY) if !location::reachable(location) => away(location),
         Some(NO_REPOSITORY) => t(
             "There are no backups at %s yet: solanum-backup init %s sets them up",
             &[&location, &location],

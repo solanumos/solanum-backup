@@ -15,9 +15,9 @@ use solanum_backup::{files, location, put, schedule, settings::Settings, time};
 use solanum_common::bus::Bus;
 use solanum_common::bus::logind::{Hold, Inhibitor, Logind};
 use solanum_common::events::{self, Answer, Event, Kind};
-use solanum_common::paths;
 use solanum_common::print::{self, Told};
 use solanum_common::words::t;
+use solanum_common::{log, paths};
 
 const EVERY: Duration = Duration::from_millis(250);
 const GUIDE: &str = "https://restic.readthedocs.io/en/stable/077_troubleshooting.html";
@@ -168,8 +168,21 @@ pub fn backup(restic: &Restic, voice: &Voice) -> Ran {
     };
     if ran.ok() {
         schedule::note("last", began);
+        keep_mount(&restic.location);
     }
     ran
+}
+
+fn keep_mount(location: &str) {
+    let mounted = location::mount_of(location);
+    let mut settings = Settings::read();
+    if Path::new(&mounted).parent().is_some() && settings.mounted() != mounted {
+        if let Err(error) = settings.set("mounted", &mounted) {
+            log::warn(format_args!(
+                "the disk of the backups wasn't noted: {error}"
+            ));
+        }
+    }
 }
 
 fn empty(restic: &Restic, ran: &Ran, home: &Path) -> Option<String> {
