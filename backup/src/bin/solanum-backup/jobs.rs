@@ -166,7 +166,8 @@ pub fn backup(restic: &Restic, voice: &Voice) -> Ran {
         }
         None => ran,
     };
-    if ran.ok() {
+    let goes = Settings::read().location();
+    if ran.ok() && goes.as_deref() == Some(restic.location.as_str()) {
         schedule::note("last", began);
         keep_mount(&restic.location);
     }
