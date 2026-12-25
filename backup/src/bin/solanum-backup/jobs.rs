@@ -14,7 +14,7 @@ use solanum_backup::work::{self, Ran, STOPPED, Shown};
 use solanum_backup::{files, location, put, schedule, settings::Settings, time};
 use solanum_common::bus::Bus;
 use solanum_common::bus::logind::{Hold, Inhibitor, Logind};
-use solanum_common::events::{self, Event, Kind};
+use solanum_common::events::{self, Answer, Event, Kind};
 use solanum_common::paths;
 use solanum_common::print::{self, Told};
 use solanum_common::words::t;
@@ -547,12 +547,25 @@ fn forgotten(line: &str) -> Option<usize> {
     Some(gone.map(Vec::len).sum())
 }
 
+fn agreed() -> bool {
+    let go = t("Delete", &[]);
+    let question = t(
+        "Delete the backups past the numbers above? It can't be undone",
+        &[],
+    );
+    let asked = Event::new(Kind::Choose, &question).with(&[&go]);
+    events::ask(&asked) == Answer::Given(go)
+}
+
 pub fn prune(events: bool) -> ExitCode {
     let voice = Voice::new(events);
     let restic = match Restic::open() {
         Ok(restic) => restic,
         Err(why) => return voice.refused(&why),
     };
+    if events && !agreed() {
+        return ExitCode::SUCCESS;
+    }
     let [daily, weekly, monthly] = Settings::read().kept().map(|count| count.to_string());
     let forget = [
         "forget",
