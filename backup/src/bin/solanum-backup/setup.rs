@@ -108,8 +108,7 @@ pub fn keys(events: bool) -> ExitCode {
 
 pub fn why(ending: &Ending) -> String {
     match ending.code {
-        Some(DISMISSED) => t("The administrator's password was dismissed", &[]),
-        Some(NOT_ALLOWED) => t("An administrator's password wasn't given", &[]),
+        Some(DISMISSED | NOT_ALLOWED) => t("No password was given, so nothing changed", &[]),
         _ if !ending.errors.trim().is_empty() => ending.errors.trim().to_string(),
         _ => ending.to_string(),
     }
