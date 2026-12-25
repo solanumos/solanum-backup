@@ -198,12 +198,13 @@ fn picked(screen: &mut Screen, restic: &Restic, backup: &Backup, entry: &Entry, 
         items.push(open.as_str());
     }
     items.extend([back.as_str(), copy.as_str()]);
+    let from = print::when(backup.at);
     let what = match entry.kind {
-        "dir" => t("A folder", &[]),
-        "link" => t("A link", &[]),
+        "dir" => t("A folder, from the backup of %s", &[&from]),
+        "link" => t("A link, from the backup of %s", &[&from]),
         _ => t(
-            "%s, changed %s",
-            &[&progress::size(entry.size), &print::when(entry.at)],
+            "%s, changed %s, from the backup of %s",
+            &[&progress::size(entry.size), &print::when(entry.at), &from],
         ),
     };
     let lines = [
@@ -214,7 +215,7 @@ fn picked(screen: &mut Screen, restic: &Restic, backup: &Backup, entry: &Entry, 
             &[],
         ),
     ];
-    let Ok(Some(choice)) = screen.choose(&path.display().to_string(), &lines, &items) else {
+    let Ok(Some(choice)) = screen.choose(&from_home(path), &lines, &items) else {
         return;
     };
     if choice == open {
