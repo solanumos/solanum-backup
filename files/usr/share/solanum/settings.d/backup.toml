@@ -165,7 +165,7 @@ name = "backups.daily"
 page = "backups"
 section = "How many are kept"
 label = "Daily ones kept"
-help = "Only Delete the older ones, below, deletes any"
+help = "One from each of the last days. Nothing is deleted until you press Delete the older ones below"
 keywords = ["days", "how many", "old backups"]
 kind = "choice"
 when = ["backups.place!="]
