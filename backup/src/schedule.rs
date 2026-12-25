@@ -62,7 +62,15 @@ pub fn offline(location: &str) -> bool {
     location::remote(location)
         && Bus::system()
             .and_then(|bus| NetworkManager::new(&bus).state())
-            .is_ok_and(|state| !matches!(state, State::Unknown | State::Site | State::Online))
+            .is_ok_and(|state| match state {
+                State::Unknown | State::Site | State::Online => false,
+                State::Local => !nearby(location),
+                _ => true,
+            })
+}
+
+fn nearby(location: &str) -> bool {
+    location.starts_with("sftp:") || location.starts_with("rest:")
 }
 
 pub fn due(last: Option<i64>, now: i64, every: Every) -> bool {
