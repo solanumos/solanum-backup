@@ -93,7 +93,7 @@ name = "backups.usb"
 page = "backups"
 section = "By itself"
 label = "When the backup drive is plugged in"
-help = "For backups on a USB drive. A notice says when you can take it out"
+help = "For backups on a USB drive. A notice says when it's done"
 keywords = ["usb", "drive", "external"]
 kind = "toggle"
 when = ["backups.place!="]

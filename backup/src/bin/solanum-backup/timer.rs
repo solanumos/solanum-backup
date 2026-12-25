@@ -62,7 +62,10 @@ fn usb_run() -> ExitCode {
         Some(0) => {
             schedule::notify(
                 &t("Backup done", &[]),
-                &t("%s: your home folder is on the drive", &[&finished]),
+                &t(
+                    "%s: your home folder is on the drive. Eject the drive before you take it out",
+                    &[&finished],
+                ),
                 false,
             );
             ExitCode::SUCCESS
