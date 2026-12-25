@@ -180,7 +180,7 @@ impl Restic {
         match Settings::read().location() {
             Some(location) => Ok(Restic::at(&location)),
             None => Err(t(
-                "There's no backup location yet: solanum-backup init LOCATION sets one",
+                "Choose where backups go first: solanum-backup init LOCATION",
                 &[],
             )),
         }
