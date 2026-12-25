@@ -132,7 +132,7 @@ pub fn full(errors: &str) -> bool {
 pub fn why(code: Option<i32>, errors: &str, location: &str) -> String {
     if full(errors) {
         return t(
-            "The backup location is full: free some room there, or prune old backups",
+            "The backup location is full: free some room there, or delete older backups",
             &[],
         );
     }
