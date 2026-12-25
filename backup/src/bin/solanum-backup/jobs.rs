@@ -225,13 +225,10 @@ pub fn run(events: bool) -> ExitCode {
     } else if !ran.ok() {
         (ran.why(&restic.location), "FAIL")
     } else if ran.code == Some(restic::UNREADABLE) {
-        let text = if voice.speaks() {
-            t(
-                "Backed up, but %d files couldn't be read",
-                &[&ran.problems.max(1)],
-            )
-        } else {
-            t("Backed up, but some files couldn't be read", &[])
+        let text = match ran.problems {
+            _ if !voice.speaks() => t("Backed up, but some files couldn't be read", &[]),
+            0 | 1 => t("Backed up, but 1 file couldn't be read", &[]),
+            many => t("Backed up, but %d files couldn't be read", &[&many]),
         };
         (text, "WARN")
     } else {
@@ -322,13 +319,23 @@ pub fn restore(id: &str, folder: &str, events: bool) -> ExitCode {
         (t("Putting the backup back was stopped", &[]), "SKIP")
     } else if !ran.ok() {
         (unrestored(&ran, &restic.location, &folder), "FAIL")
-    } else if ran.problems > 0 {
+    } else if ran.problems == 1 {
+        (t("Put back, but 1 file couldn't be written", &[]), "WARN")
+    } else if ran.problems > 1 {
         (
             t(
                 "Put back, but %d files couldn't be written",
                 &[&ran.problems],
             ),
             "WARN",
+        )
+    } else if count == 1 {
+        (
+            t(
+                "Put back 1 file, %s, into %s",
+                &[&size(bytes), &folder.display()],
+            ),
+            "PASS",
         )
     } else {
         (
