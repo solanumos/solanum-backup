@@ -71,7 +71,7 @@ pub fn init(asked: &str, events: bool) -> ExitCode {
         Ok(made) => {
             let goes = t("Backups go to %s", &[&location]);
             let words = t(
-                "A new password is in %s. Keep a copy somewhere safe: without it the backups can't be read.",
+                "The password of the backups is in %s. Keep a copy somewhere safe: without it the backups can't be read.",
                 &[&files::password().display()],
             );
             let note = Event::new(Kind::Note, &words);
