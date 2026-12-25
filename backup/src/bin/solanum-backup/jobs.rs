@@ -127,11 +127,10 @@ fn number(summary: Option<&Map<String, Value>>, key: &str) -> u64 {
         .unwrap_or(0)
 }
 
-fn awake() -> Option<Inhibitor> {
+fn awake(why: &str) -> Option<Inhibitor> {
     let bus = Bus::system().ok()?;
-    let why = t("A backup is running", &[]);
     Logind::new(&bus)
-        .inhibit(&[Hold::Sleep], "solanum-backup", &why)
+        .inhibit(&[Hold::Sleep], "solanum-backup", why)
         .ok()
 }
 
@@ -153,7 +152,7 @@ pub fn backup(restic: &Restic, voice: &Voice) -> Ran {
         args.push(exclude);
     }
     voice.busy(&t("Backing up your home folder", &[]));
-    let _awake = awake();
+    let _awake = awake(&t("A backup is running", &[]));
     let began = time::now();
     let ran = work::run(restic, &args, voice.shown(), &mut voice.listener());
     let ran = match empty(restic, &ran, &home) {
@@ -522,6 +521,7 @@ pub fn check(events: bool) -> ExitCode {
             ),
         ),
     };
+    let _awake = awake(&t("The backups are being checked", &[]));
     let ran = step(&voice, &restic, args, &busy, &mut |said| {
         if let Said::Problem { text, .. } = said {
             log(&voice, &text);
