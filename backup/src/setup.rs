@@ -1,7 +1,8 @@
 use std::env;
 use std::ffi::CString;
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io;
+use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -55,6 +56,27 @@ fn holds_home(location: &str) -> bool {
     };
     let real = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| location::clean(path));
     path.is_absolute() && real(&paths::home()).starts_with(real(path))
+}
+
+fn alone() -> Result<Option<File>, String> {
+    let folder = paths::runtime();
+    let opened = fs::create_dir_all(&folder).and_then(|()| {
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        options.open(folder.join("backup-setup.lock"))
+    });
+    let Ok(file) = opened else {
+        return Ok(None);
+    };
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0
+        && io::Error::last_os_error().kind() == io::ErrorKind::WouldBlock
+    {
+        return Err(t(
+            "The backups are already being set up: try again once that's done",
+            &[],
+        ));
+    }
+    Ok(Some(file))
 }
 
 fn save(path: &Path, text: &str) -> Result<(), String> {
@@ -214,6 +236,7 @@ pub fn set_up(location: &str, ask: &mut Ask, plain: bool) -> Result<Made, String
             &[&location],
         ));
     }
+    let _alone = alone()?;
     let mut settings = Settings::read();
     if location::unmounted(location, &settings.mounted()) {
         return Err(restic::away(location));
