@@ -1,15 +1,13 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::rc::Rc;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use solanum_backup::location::Prompt;
 use solanum_backup::restic::{Backup, Entry, Restic};
 use solanum_backup::settings::{Every, Settings};
 use solanum_backup::status::Status as Seen;
-use solanum_backup::{location, progress, schedule, setup, units};
+use solanum_backup::{location, progress, schedule, units};
 use solanum_common::events::Events;
 use solanum_common::status::Status;
 use solanum_common::tui::{self, Page, Row, Screen};
@@ -18,11 +16,13 @@ use solanum_common::{paths, print, privilege};
 
 const LONGEST: Duration = Duration::from_secs(24 * 60 * 60);
 const TICK: Duration = Duration::from_millis(400);
+const SHORT: usize = 32;
 
 #[derive(Default)]
 struct Found {
     looks: u64,
     looking: bool,
+    away: bool,
     backups: Option<Result<Vec<Backup>, String>>,
     seen: Option<Arc<Seen>>,
 }
@@ -55,6 +55,11 @@ impl Kept {
 
     fn backups(&self, restic: &Restic) -> Option<Result<Vec<Backup>, String>> {
         let mut found = self.found();
+        if found.away && location::reachable(&restic.location) {
+            found.away = false;
+            found.looking = false;
+            found.backups = None;
+        }
         if !found.looking {
             found.looking = true;
             let (kept, restic, at) = (self.clone(), restic.clone(), found.looks);
@@ -62,6 +67,7 @@ impl Kept {
                 let read = restic.backups();
                 let mut found = kept.found();
                 if found.looks == at {
+                    found.away = read.is_err() && !location::reachable(&restic.location);
                     found.backups = Some(read);
                 }
             });
@@ -89,22 +95,9 @@ fn follow(screen: &mut Screen, title: &str, args: &[&str]) {
 fn located(value: &str, screen: &mut Screen, kept: &Kept) {
     let home = paths::home();
     let location = location::absolute(value.trim(), &home, &home);
-    let made = {
-        let mut ask = |prompt: &Prompt| screen.password(&t(prompt.label, &[])).ok().flatten();
-        setup::set_up(&location, &mut ask, false)
-    };
+    let title = t("Where backups go", &[]);
+    follow(screen, &title, &["init", "--events", "--", &location]);
     kept.forget();
-    match made {
-        Ok(made) if made.password => screen.told(
-            Status::Pass,
-            &t(
-                "Backups go to %s. Keep a copy of the backup password somewhere safe: without it, nobody can open them.",
-                &[&location],
-            ),
-        ),
-        Ok(_) => screen.told(Status::Pass, &t("Backups go to %s", &[&location])),
-        Err(why) => screen.told(Status::Fail, &why),
-    }
 }
 
 fn said(screen: &mut Screen, done: Result<String, String>) {
@@ -126,19 +119,48 @@ fn last(seen: &Seen) -> Row {
     Row::note(&t("Last backup", &[]), &when).status(status)
 }
 
+fn from_home(path: &Path) -> String {
+    match path.strip_prefix(paths::home()) {
+        Ok(rest) if rest.as_os_str().is_empty() => "~".to_string(),
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+fn short(text: &str) -> String {
+    let long = text.chars().count();
+    if long <= SHORT {
+        return text.to_string();
+    }
+    let end: String = text.chars().skip(long - SHORT + 1).collect();
+    let at = end.find('/').unwrap_or(0);
+    format!("…{}", &end[at..])
+}
+
 fn walk(screen: &mut Screen, restic: &Restic, backup: &Backup, folder: &Path) {
-    let found = match restic.entries(&backup.id, &backup.path(folder)) {
-        Ok(found) => found,
-        Err(why) => {
-            screen.told(Status::Fail, &why);
-            return;
+    let found: Arc<OnceLock<Result<Vec<Entry>, String>>> = Arc::default();
+    let (restic, backup, folder) = (restic.clone(), backup.clone(), folder.to_path_buf());
+    let read = {
+        let (found, restic) = (Arc::clone(&found), restic.clone());
+        let (id, path) = (backup.id.clone(), backup.path(&folder));
+        move || {
+            let _ = found.set(restic.entries(&id, &path));
         }
     };
-    let when = print::when(backup.at);
-    let title = t("%s in the backup of %s", &[&folder.display(), &when]);
-    let (restic, backup, folder) = (restic.clone(), backup.clone(), folder.to_path_buf());
-    let found = Rc::new(found);
-    let page = Page::new(&title).fill(move || entry_rows(&restic, &backup, &folder, &found));
+    thread::spawn(read);
+    let title = match folder == paths::home() {
+        true => t("Your home folder", &[]),
+        false => short(&from_home(&folder)),
+    };
+    let from = t("Backup of %s", &[&print::when(backup.at)]);
+    let page = Page::new(&title)
+        .state(move || from.clone())
+        .fill(move || match found.get() {
+            None => vec![Row::note(&t("Looking", &[]), "")],
+            Some(Err(why)) => vec![Row::note(why, "").status(Some(Status::Fail))],
+            Some(Ok(found)) => entry_rows(&restic, &backup, &folder, found),
+        })
+        .every(TICK);
     if let Err(error) = screen.open(page) {
         screen.told(Status::Fail, &t("The page can't be shown: %s", &[&error]));
     }
@@ -161,7 +183,8 @@ fn put(screen: &mut Screen, backup: &Backup, path: &Path, copy: bool) {
         args.push("--copy");
     }
     args.push("--events");
-    follow(screen, &t("Putting back %s", &[&shown]), &args);
+    let title = t("Putting back %s", &[&short(&from_home(path))]);
+    follow(screen, &title, &args);
 }
 
 fn picked(screen: &mut Screen, restic: &Restic, backup: &Backup, entry: &Entry, path: &Path) {
@@ -175,12 +198,13 @@ fn picked(screen: &mut Screen, restic: &Restic, backup: &Backup, entry: &Entry, 
         items.push(open.as_str());
     }
     items.extend([back.as_str(), copy.as_str()]);
+    let from = print::when(backup.at);
     let what = match entry.kind {
-        "dir" => t("A folder", &[]),
-        "link" => t("A link", &[]),
+        "dir" => t("A folder, from the backup of %s", &[&from]),
+        "link" => t("A link, from the backup of %s", &[&from]),
         _ => t(
-            "%s, changed %s",
-            &[&progress::size(entry.size), &print::when(entry.at)],
+            "%s, changed %s, from the backup of %s",
+            &[&progress::size(entry.size), &print::when(entry.at), &from],
         ),
     };
     let lines = [
@@ -191,7 +215,7 @@ fn picked(screen: &mut Screen, restic: &Restic, backup: &Backup, entry: &Entry, 
             &[],
         ),
     ];
-    let Ok(Some(choice)) = screen.choose(&path.display().to_string(), &lines, &items) else {
+    let Ok(Some(choice)) = screen.choose(&from_home(path), &lines, &items) else {
         return;
     };
     if choice == open {
@@ -203,7 +227,7 @@ fn picked(screen: &mut Screen, restic: &Restic, backup: &Backup, entry: &Entry, 
     }
 }
 
-fn entry_rows(restic: &Restic, backup: &Backup, folder: &Path, found: &Rc<Vec<Entry>>) -> Vec<Row> {
+fn entry_rows(restic: &Restic, backup: &Backup, folder: &Path, found: &[Entry]) -> Vec<Row> {
     if found.is_empty() {
         return vec![Row::note(&t("This folder held nothing", &[]), "")];
     }
@@ -253,20 +277,24 @@ fn by_itself(kept: &Kept, settings: &Settings, seen: &Seen, location: &str) -> V
     let mut rows = vec![
         Row::choice(&t("Back up by itself", &[]), &choices, every)
             .help(&t(
-                "While the computer is on and plugged in. A week without one is told",
+                "While the computer is on, and on the charger unless On battery too is on. It also tells you when there's been none for a week",
                 &[],
             ))
             .on_change(set(|value| match Every::named(value) {
                 Some(every) => schedule::set(every),
                 None => schedule::off(),
             })),
-        Row::toggle(&t("On battery too", &[]), settings.battery())
-            .help(&t(
-                "A backup works the disk, so it uses up the battery sooner",
-                &[],
-            ))
-            .on_change(set(|value| schedule::battery(value == "yes"))),
     ];
+    if seen.schedule.is_some() {
+        rows.push(
+            Row::toggle(&t("On battery too", &[]), settings.battery())
+                .help(&t(
+                    "A backup works the disk, so it uses up the battery sooner",
+                    &[],
+                ))
+                .on_change(set(|value| schedule::battery(value == "yes"))),
+        );
+    }
     if location::drive(location).is_some() {
         rows.push(
             Row::toggle(&t("When the drive is plugged in", &[]), seen.usb)

@@ -12,12 +12,39 @@ set = ["solanum-backup", "init", "--events", "--", "{value}"]
 events = true
 
 [[list]]
+name = "backups.first"
+page = "backups"
+section = "Where they go"
+label = "Your home folder"
+help = "All of it but caches and what you've left out, encrypted with a password. Without that password nobody can open them"
+keywords = ["copy", "save my files"]
+when = ["backups.place="]
+get = ["solanum-backup", "status", "--json"]
+at = "state"
+
+[list.item]
+id = "id"
+label = "label"
+detail = "detail"
+mark = "mark"
+
+[[list.action]]
+name = "folder"
+label = "Choose where they go"
+whole = true
+asks = "folder"
+question = "The folder your backups go to"
+run = ["solanum-backup", "init", "--events", "--", "{text}"]
+events = true
+
+[[list]]
 name = "backups.state"
 page = "backups"
 section = "Where they go"
 label = "Your home folder"
 help = "All of it but caches and what you've left out, encrypted with a password. Without that password nobody can open them"
 keywords = ["back up now", "copy", "save my files"]
+when = ["backups.place!="]
 get = ["solanum-backup", "status", "--json"]
 at = "state"
 
@@ -36,7 +63,7 @@ events = true
 
 [[list.action]]
 name = "folder"
-label = "Choose a folder"
+label = "Choose where they go"
 whole = true
 asks = "folder"
 question = "The folder your backups go to"
@@ -48,7 +75,7 @@ name = "backups.schedule"
 page = "backups"
 section = "By itself"
 label = "Back up by itself"
-help = "While the computer is on and plugged in. You're told when there's been none for a week"
+help = "While the computer is on, and on the charger unless On battery too is on. It also tells you when there's been none for a week"
 keywords = ["automatic", "timer", "daily", "hourly"]
 kind = "choice"
 when = ["backups.place!="]
@@ -93,7 +120,7 @@ name = "backups.usb"
 page = "backups"
 section = "By itself"
 label = "When the backup drive is plugged in"
-help = "For backups on a USB drive. A notice says when you can take it out"
+help = "For backups on a USB drive. A notice says when it's done"
 keywords = ["usb", "drive", "external"]
 kind = "toggle"
 when = ["backups.place!="]
@@ -165,7 +192,7 @@ name = "backups.daily"
 page = "backups"
 section = "How many are kept"
 label = "Daily ones kept"
-help = "Only Delete the older ones, below, deletes any"
+help = "One from each of the last days. Nothing is deleted until you press Delete the older ones below"
 keywords = ["days", "how many", "old backups"]
 kind = "choice"
 when = ["backups.place!="]
@@ -286,7 +313,7 @@ name = "backups.check"
 page = "backups"
 section = "Password and health"
 label = "Check them for damage"
-help = "Reads the backups through. Worth doing now and then, and after a drive was pulled out early"
+help = "Reads backups in a folder or on a drive through, which can take hours. Online it only looks whether anything is missing. No backup runs meanwhile"
 keywords = ["check", "verify", "broken", "corrupt"]
 kind = "button"
 press = "Check"
@@ -299,7 +326,7 @@ name = "backups.keys"
 page = "backups"
 section = "Password and health"
 label = "The online place's keys"
-help = "For when they changed at Amazon, Backblaze or another S3 service"
+help = "For online places at Amazon, Backblaze or another S3 service, when the keys changed. A folder or drive has none"
 keywords = ["s3", "b2", "access key", "cloud"]
 kind = "button"
 press = "Type them again"

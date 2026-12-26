@@ -23,6 +23,7 @@ const MOST: usize = 64 << 20;
 const KEYS: u64 = 64 << 10;
 const PROBE: u64 = 120;
 const FULL: &str = "no space left on device";
+const ONLY_READ: &str = "read-only file system";
 const ALREADY_LOCKED: &str = "repository is already locked";
 const WAITING: &str = "repo already locked, waiting up to";
 
@@ -30,6 +31,7 @@ const WAITING: &str = "repo already locked, waiting up to";
 pub struct Restic {
     pub location: String,
     keys: Vec<(String, String)>,
+    password: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -110,6 +112,26 @@ pub fn waiting(line: &str) -> bool {
     line.starts_with(WAITING)
 }
 
+pub fn away(location: &str) -> String {
+    t(
+        "The backups at %s can't be reached: plug in the drive they're on",
+        &[&location],
+    )
+}
+
+pub fn only_read(place: &str) -> String {
+    t(
+        "%s can only be read, not written to: take the drive out, plug it in again and try once more",
+        &[&place],
+    )
+}
+
+fn unwritable(errors: &str, location: &str) -> bool {
+    let place = location::path(location).unwrap_or_default();
+    told(errors)
+        .is_some_and(|text| !place.is_empty() && text.contains(place) && text.ends_with(ONLY_READ))
+}
+
 pub fn full(errors: &str) -> bool {
     errors.contains(FULL)
 }
@@ -117,15 +139,15 @@ pub fn full(errors: &str) -> bool {
 pub fn why(code: Option<i32>, errors: &str, location: &str) -> String {
     if full(errors) {
         return t(
-            "The backup location is full: free some room there, or prune old backups",
+            "The backup location is full: free some room there, or delete older backups",
             &[],
         );
     }
+    if unwritable(errors, location) {
+        return only_read(location);
+    }
     match code {
-        Some(NO_REPOSITORY) if !location::reachable(location) => t(
-            "The backups at %s can't be reached: plug in the drive they're on",
-            &[&location],
-        ),
+        Some(NO_REPOSITORY) if !location::reachable(location) => away(location),
         Some(NO_REPOSITORY) => t(
             "There are no backups at %s yet: solanum-backup init %s sets them up",
             &[&location, &location],
@@ -158,7 +180,7 @@ impl Restic {
         match Settings::read().location() {
             Some(location) => Ok(Restic::at(&location)),
             None => Err(t(
-                "There's no backup location yet: solanum-backup init LOCATION sets one",
+                "Choose where backups go first: solanum-backup init LOCATION",
                 &[],
             )),
         }
@@ -168,13 +190,26 @@ impl Restic {
         Restic {
             location: location.to_string(),
             keys: location::keys(&saved_keys()),
+            password: files::password(),
+        }
+    }
+
+    pub fn with_keys(mut self, keys: &str) -> Restic {
+        self.keys = location::keys(keys);
+        self
+    }
+
+    pub fn with_password(&self, password: &Path) -> Restic {
+        Restic {
+            password: password.to_path_buf(),
+            ..self.clone()
         }
     }
 
     pub fn env(&self) -> Vec<(OsString, OsString)> {
         let mut env: Vec<(OsString, OsString)> = vec![
             ("RESTIC_REPOSITORY".into(), self.location.clone().into()),
-            ("RESTIC_PASSWORD_FILE".into(), files::password().into()),
+            ("RESTIC_PASSWORD_FILE".into(), self.password.clone().into()),
             ("RESTIC_REPOSITORY_FILE".into(), OsString::new()),
             ("RESTIC_PASSWORD_COMMAND".into(), OsString::new()),
             ("RESTIC_PASSWORD".into(), OsString::new()),

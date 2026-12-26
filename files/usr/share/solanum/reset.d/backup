@@ -4,3 +4,4 @@
 .config/systemd/user/timers.target.wants/solanum-backup.timer
 !.config/solanum/backup/password
 !.config/solanum/backup/keys
+!.config/solanum/backup/passwords

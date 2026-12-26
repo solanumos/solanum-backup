@@ -4,6 +4,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use solanum_common::bus::Bus;
 use solanum_common::bus::dunst::{Dunst, Notice, Urgency};
+use solanum_common::bus::network::{NetworkManager, State};
 use solanum_common::bus::upower::Upower;
 use solanum_common::log;
 use solanum_common::words::t;
@@ -19,6 +20,7 @@ pub const APP: &str = "Backup";
 const DAY: i64 = 20 * 3600;
 const HOUR: i64 = 50 * 60;
 const WEEK: i64 = 7 * 24 * 3600;
+const AHEAD: i64 = 3600;
 
 pub fn stamp(name: &str) -> PathBuf {
     files::state().join(name)
@@ -45,7 +47,30 @@ pub fn noted_today(name: &str, now: i64) -> bool {
 }
 
 pub fn since() -> Option<i64> {
-    time::modified(&units::path(TIMER))
+    let set = time::modified(&units::path(TIMER))?;
+    Some(time::modified(&stamp("moved")).map_or(set, |moved| moved.max(set)))
+}
+
+pub fn moved(from_another: bool) {
+    let _ = fs::remove_file(stamp("last"));
+    if from_another {
+        note("moved", time::now());
+    }
+}
+
+pub fn offline(location: &str) -> bool {
+    location::remote(location)
+        && Bus::system()
+            .and_then(|bus| NetworkManager::new(&bus).state())
+            .is_ok_and(|state| match state {
+                State::Unknown | State::Site | State::Online => false,
+                State::Local => !nearby(location),
+                _ => true,
+            })
+}
+
+fn nearby(location: &str) -> bool {
+    location.starts_with("sftp:") || location.starts_with("rest:")
 }
 
 pub fn due(last: Option<i64>, now: i64, every: Every) -> bool {
@@ -53,11 +78,17 @@ pub fn due(last: Option<i64>, now: i64, every: Every) -> bool {
         Every::Daily => DAY,
         Every::Hourly => HOUR,
     };
-    last.is_none_or(|last| now - last >= after)
+    past(last, now).is_none_or(|last| now - last >= after)
+}
+
+fn past(at: Option<i64>, now: i64) -> Option<i64> {
+    at.filter(|at| at - now <= AHEAD)
 }
 
 pub fn stale(last: Option<i64>, since: Option<i64>, now: i64) -> bool {
-    last.or(since).is_some_and(|from| now - from >= WEEK)
+    past(last, now)
+        .or(past(since, now))
+        .is_some_and(|from| now - from >= WEEK)
 }
 
 pub fn schedule() -> Option<Every> {

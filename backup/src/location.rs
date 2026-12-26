@@ -1,6 +1,8 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use crate::settings::Settings;
+
 const REMOTE: [&str; 9] = [
     "sftp:", "rest:", "s3:", "b2:", "azure:", "gs:", "swift:", "rclone:", "opendal:",
 ];
@@ -140,8 +142,49 @@ pub fn shown(path: &Path, home: &Path) -> PathBuf {
     }
 }
 
+fn real(path: &str) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| clean(Path::new(path)))
+}
+
+fn mounts() -> Vec<PathBuf> {
+    let table = fs::read_to_string("/proc/self/mountinfo").unwrap_or_default();
+    table
+        .lines()
+        .filter_map(|line| line.split(' ').nth(4))
+        .map(|point| {
+            let point = point.replace("\\040", " ").replace("\\011", "\t");
+            PathBuf::from(point.replace("\\134", "\\"))
+        })
+        .collect()
+}
+
+pub fn mount_of(location: &str) -> String {
+    let Some(real) = path(location).map(real) else {
+        return String::new();
+    };
+    mounts()
+        .into_iter()
+        .filter(|point| real.starts_with(point))
+        .max_by_key(|point| point.as_os_str().len())
+        .map(|point| point.display().to_string())
+        .unwrap_or_default()
+}
+
+pub fn unmounted(location: &str, kept: &str) -> bool {
+    let Some(real) = path(location).map(real) else {
+        return false;
+    };
+    let (kept, points) = (Path::new(kept), mounts());
+    kept.parent().is_some()
+        && real.starts_with(kept)
+        && !points.is_empty()
+        && !points.iter().any(|point| point == kept)
+        && !real.join("config").is_file()
+}
+
 pub fn reachable(location: &str) -> bool {
     path(location).is_none_or(|path| Path::new(path).is_dir())
+        && !unmounted(location, &Settings::read().mounted())
 }
 
 pub fn drive(location: &str) -> Option<PathBuf> {

@@ -103,7 +103,7 @@ pub fn files(id: &str, folder: &str) -> ExitCode {
 
 fn state(seen: &Status) -> Value {
     let Some(location) = &seen.location else {
-        return json!({"id": "last", "mark": "not-run", "label": t("There are no backups yet", &[]),
+        return json!({"id": "last", "label": t("There are no backups yet", &[]),
             "detail": t("Choose where they go, then back up", &[])});
     };
     let label = match seen.last {
@@ -120,7 +120,7 @@ fn state(seen: &Status) -> Value {
     let mark = match (seen.last, seen.stale) {
         (_, true) => "warn",
         (Some(_), _) => "pass",
-        (None, _) => "not-run",
+        (None, _) => "",
     };
     json!({"id": "last", "mark": mark, "label": label, "detail": detail})
 }

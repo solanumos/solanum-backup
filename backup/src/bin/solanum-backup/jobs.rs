@@ -14,10 +14,10 @@ use solanum_backup::work::{self, Ran, STOPPED, Shown};
 use solanum_backup::{files, location, put, schedule, settings::Settings, time};
 use solanum_common::bus::Bus;
 use solanum_common::bus::logind::{Hold, Inhibitor, Logind};
-use solanum_common::events::{self, Event, Kind};
-use solanum_common::paths;
+use solanum_common::events::{self, Answer, Event, Kind};
 use solanum_common::print::{self, Told};
 use solanum_common::words::t;
+use solanum_common::{log, paths};
 
 const EVERY: Duration = Duration::from_millis(250);
 const GUIDE: &str = "https://restic.readthedocs.io/en/stable/077_troubleshooting.html";
@@ -127,11 +127,10 @@ fn number(summary: Option<&Map<String, Value>>, key: &str) -> u64 {
         .unwrap_or(0)
 }
 
-fn awake() -> Option<Inhibitor> {
+fn awake(why: &str) -> Option<Inhibitor> {
     let bus = Bus::system().ok()?;
-    let why = t("A backup is running", &[]);
     Logind::new(&bus)
-        .inhibit(&[Hold::Sleep], "solanum-backup", &why)
+        .inhibit(&[Hold::Sleep], "solanum-backup", why)
         .ok()
 }
 
@@ -153,7 +152,7 @@ pub fn backup(restic: &Restic, voice: &Voice) -> Ran {
         args.push(exclude);
     }
     voice.busy(&t("Backing up your home folder", &[]));
-    let _awake = awake();
+    let _awake = awake(&t("A backup is running", &[]));
     let began = time::now();
     let ran = work::run(restic, &args, voice.shown(), &mut voice.listener());
     let ran = match empty(restic, &ran, &home) {
@@ -166,10 +165,24 @@ pub fn backup(restic: &Restic, voice: &Voice) -> Ran {
         }
         None => ran,
     };
-    if ran.ok() {
+    let goes = Settings::read().location();
+    if ran.ok() && goes.as_deref() == Some(restic.location.as_str()) {
         schedule::note("last", began);
+        keep_mount(&restic.location);
     }
     ran
+}
+
+fn keep_mount(location: &str) {
+    let mounted = location::mount_of(location);
+    let mut settings = Settings::read();
+    if Path::new(&mounted).parent().is_some() && settings.mounted() != mounted {
+        if let Err(error) = settings.set("mounted", &mounted) {
+            log::warn(format_args!(
+                "the disk of the backups wasn't noted: {error}"
+            ));
+        }
+    }
 }
 
 fn empty(restic: &Restic, ran: &Ran, home: &Path) -> Option<String> {
@@ -212,13 +225,10 @@ pub fn run(events: bool) -> ExitCode {
     } else if !ran.ok() {
         (ran.why(&restic.location), "FAIL")
     } else if ran.code == Some(restic::UNREADABLE) {
-        let text = if voice.speaks() {
-            t(
-                "Backed up, but %d files couldn't be read",
-                &[&ran.problems.max(1)],
-            )
-        } else {
-            t("Backed up, but some files couldn't be read", &[])
+        let text = match ran.problems {
+            _ if !voice.speaks() => t("Backed up, but some files couldn't be read", &[]),
+            0 | 1 => t("Backed up, but 1 file couldn't be read", &[]),
+            many => t("Backed up, but %d files couldn't be read", &[&many]),
         };
         (text, "WARN")
     } else {
@@ -309,13 +319,23 @@ pub fn restore(id: &str, folder: &str, events: bool) -> ExitCode {
         (t("Putting the backup back was stopped", &[]), "SKIP")
     } else if !ran.ok() {
         (unrestored(&ran, &restic.location, &folder), "FAIL")
-    } else if ran.problems > 0 {
+    } else if ran.problems == 1 {
+        (t("Put back, but 1 file couldn't be written", &[]), "WARN")
+    } else if ran.problems > 1 {
         (
             t(
                 "Put back, but %d files couldn't be written",
                 &[&ran.problems],
             ),
             "WARN",
+        )
+    } else if count == 1 {
+        (
+            t(
+                "Put back 1 file, %s, into %s",
+                &[&size(bytes), &folder.display()],
+            ),
+            "PASS",
         )
     } else {
         (
@@ -355,6 +375,7 @@ pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
     };
     let path = location::clean(asked);
     voice.busy(&t("Putting back %s", &[&path.display()]));
+    put::tidy(&home);
     let work = match put::workspace(&home) {
         Ok(work) => work,
         Err(error) => {
@@ -374,7 +395,7 @@ pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
     let args: Vec<OsString> = vec![
         "restore".into(),
         id.into(),
-        format!("--target={}", work.display()).into(),
+        format!("--target={}", work.path.display()).into(),
         include,
     ];
     let quiet = match voice.shown() {
@@ -383,7 +404,7 @@ pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
     };
     let ran = work::run(&restic, &args, quiet, &mut voice.listener());
     if !ran.ok() || ran.problems > 0 {
-        put::clear(&work);
+        work.clear();
         let (text, status) = if ran.stopped {
             (t("Putting it back was stopped", &[]), "SKIP")
         } else if ran.ok() {
@@ -406,13 +427,13 @@ pub fn put_back(id: &str, asked: &Path, copy: bool, events: bool) -> ExitCode {
         }
         return code(&ran, events);
     }
-    let source = work.join(backed.strip_prefix("/").unwrap_or(&backed));
+    let source = work.path.join(backed.strip_prefix("/").unwrap_or(&backed));
     let when = match &backup {
         Some(backup) => time::when(backup.at),
         None => t("backup %s", &[&id]),
     };
     let placed = put::place(&source, &path, &when, copy);
-    put::clear(&work);
+    work.clear();
     let placed = match placed {
         Ok(placed) => placed,
         Err(why) => return voice.refused(&why),
@@ -455,58 +476,90 @@ pub fn plain(args: &[&str]) -> ExitCode {
     code(&ran, false)
 }
 
-fn watched(
-    voice: &Voice,
-    args: &[&str],
-    busy: &str,
-    through: Option<i32>,
-    heard: &mut dyn FnMut(Said),
-) -> Result<(Ran, String), ExitCode> {
-    let restic = Restic::open().map_err(|why| voice.refused(&why))?;
-    voice.busy(busy);
-    let args: Vec<OsString> = args.iter().map(OsString::from).collect();
-    let ran = work::run(&restic, &args, voice.shown(), heard);
-    if ran.stopped {
-        voice.result(&t("It was stopped", &[]), &[], "SKIP");
-        return Err(ExitCode::from(STOPPED));
-    }
-    let errors = number(ran.summary.as_ref(), "num_errors");
-    let let_through = through.is_some() && ran.code == through;
-    if !ran.ok() && errors == 0 && !let_through {
-        return Err(voice.refused(&ran.why(&restic.location)));
-    }
-    Ok((ran, restic.location))
-}
-
 fn log(voice: &Voice, text: &str) {
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
         voice.say(&Event::new(Kind::Log, line));
     }
 }
 
+fn step(
+    voice: &Voice,
+    restic: &Restic,
+    args: &[&str],
+    busy: &str,
+    heard: &mut dyn FnMut(Said),
+) -> Ran {
+    if voice.speaks() {
+        voice.busy(busy);
+    }
+    let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+    work::run(restic, &args, voice.shown(), heard)
+}
+
+fn ended(voice: &Voice, ran: &Ran, why: &str) -> ExitCode {
+    if !voice.speaks() {
+        eprintln!("{why}");
+        return code(ran, false);
+    }
+    if ran.stopped {
+        voice.result(why, &[], "SKIP");
+        return ExitCode::from(STOPPED);
+    }
+    voice.refused(why)
+}
+
 pub fn check(events: bool) -> ExitCode {
     let voice = Voice::new(events);
-    if !voice.speaks() {
-        return plain(&["check"]);
-    }
-    let busy = t("Reading the backups through, to find damage", &[]);
-    let ran = watched(&voice, &["check"], &busy, Some(1), &mut |said| {
+    let restic = match Restic::open() {
+        Ok(restic) => restic,
+        Err(why) => return voice.refused(&why),
+    };
+    let online = location::remote(&restic.location);
+    let (args, busy) = match online {
+        true => (
+            &["check"][..],
+            t("Looking whether anything is missing from the backups", &[]),
+        ),
+        false => (
+            &["check", "--read-data"][..],
+            t(
+                "Reading the backups through, to find damage. With big ones that takes hours",
+                &[],
+            ),
+        ),
+    };
+    let _awake = awake(&t("The backups are being checked", &[]));
+    let ran = step(&voice, &restic, args, &busy, &mut |said| {
         if let Said::Problem { text, .. } = said {
             log(&voice, &text);
         }
     });
-    match ran {
-        Err(code) => code,
-        Ok((ran, _)) if ran.ok() => {
-            voice.result(&t("The backups are whole", &[]), &[], "PASS");
-            ExitCode::SUCCESS
+    if ran.ok() {
+        let text = match online {
+            true => t(
+                "Nothing is missing. What's inside the files wasn't read: that would download all of them",
+                &[],
+            ),
+            false => t("The backups are whole", &[]),
+        };
+        if voice.speaks() {
+            voice.result(&text, &[], "PASS");
         }
-        Ok((ran, location)) if ran.problems == 0 => voice.refused(&ran.why(&location)),
-        Ok(_) => voice.refused(&t(
-            "The backups are damaged. Start new ones in another place, so you have good ones, then repair these with restic's guide: %s",
-            &[&GUIDE],
-        )),
+        return code(&ran, events);
     }
+    if ran.stopped || !voice.speaks() || ran.code != Some(1) || ran.problems == 0 {
+        return ended(&voice, &ran, &ran.why(&restic.location));
+    }
+    if restic.exists() != Ok(true) {
+        return voice.refused(&t(
+            "The check lost touch with the backups at %s. Check again once they can be reached",
+            &[&restic.location],
+        ));
+    }
+    voice.refused(&t(
+        "The backups are damaged. Start new ones in another place, so you have good ones, then repair these with restic's guide: %s",
+        &[&GUIDE],
+    ))
 }
 
 fn forgotten(line: &str) -> Option<usize> {
@@ -515,9 +568,27 @@ fn forgotten(line: &str) -> Option<usize> {
     Some(gone.map(Vec::len).sum())
 }
 
+fn agreed() -> bool {
+    let go = t("Delete", &[]);
+    let question = t(
+        "Delete the backups past the numbers above? It can't be undone",
+        &[],
+    );
+    let asked = Event::new(Kind::Choose, &question).with(&[&go]);
+    events::ask(&asked) == Answer::Given(go)
+}
+
 pub fn prune(events: bool) -> ExitCode {
+    let voice = Voice::new(events);
+    let restic = match Restic::open() {
+        Ok(restic) => restic,
+        Err(why) => return voice.refused(&why),
+    };
+    if events && !agreed() {
+        return ExitCode::SUCCESS;
+    }
     let [daily, weekly, monthly] = Settings::read().kept().map(|count| count.to_string());
-    let args = [
+    let forget = [
         "forget",
         "--keep-daily",
         &daily,
@@ -525,28 +596,57 @@ pub fn prune(events: bool) -> ExitCode {
         &weekly,
         "--keep-monthly",
         &monthly,
-        "--prune",
     ];
-    let voice = Voice::new(events);
-    if !voice.speaks() {
-        return plain(&args);
-    }
     let mut gone = 0;
-    let busy = t("Deleting the backups past what's kept", &[]);
-    let ran = watched(&voice, &args, &busy, None, &mut |said| {
+    let mut heard = |said| {
         if let Said::Other(line) = said {
             match forgotten(&line) {
                 Some(count) => gone += count,
                 None => log(&voice, &line),
             }
         }
-    });
-    let (ran, location) = match ran {
-        Ok(both) => both,
-        Err(code) => return code,
     };
+    let mut part = false;
+    let busy = t("Deleting the backups past what's kept", &[]);
+    let mut ran = step(&voice, &restic, &forget, &busy, &mut heard);
+    if ran.ok() {
+        let busy = t("Freeing the room only they took", &[]);
+        ran = step(&voice, &restic, &["prune"], &busy, &mut heard);
+        if !ran.ok() && !ran.stopped && restic::full(&ran.errors) {
+            let args = ["prune", "--max-repack-size", "0"];
+            ran = step(&voice, &restic, &args, &busy, &mut heard);
+            if ran.ok() {
+                let again = step(&voice, &restic, &["prune"], &busy, &mut heard);
+                part = !again.stopped && restic::full(&again.errors);
+                if !part {
+                    ran = again;
+                }
+            }
+        }
+    }
     if !ran.ok() {
-        return voice.refused(&ran.why(&location));
+        let why = match !ran.stopped && restic::full(&ran.errors) {
+            true => t(
+                "The backup location is full, and deleting old backups needs a little room too: free some there, or start new backups in another place",
+                &[],
+            ),
+            false => ran.why(&restic.location),
+        };
+        return ended(&voice, &ran, &why);
+    }
+    if part {
+        let text = t(
+            "The older backups are gone, but the place is too full to free all of their room. Free a little there, then delete the older ones again",
+            &[],
+        );
+        match voice.speaks() {
+            true => voice.result(&text, &[&gone.to_string()], "WARN"),
+            false => eprintln!("{text}"),
+        }
+        return ExitCode::SUCCESS;
+    }
+    if !voice.speaks() {
+        return code(&ran, events);
     }
     let text = match gone {
         0 => t("Nothing was past what's kept", &[]),

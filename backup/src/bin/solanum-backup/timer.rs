@@ -62,7 +62,10 @@ fn usb_run() -> ExitCode {
         Some(0) => {
             schedule::notify(
                 &t("Backup done", &[]),
-                &t("%s: your home folder is on the drive", &[&finished]),
+                &t(
+                    "%s: your home folder is on the drive. Eject the drive before you take it out",
+                    &[&finished],
+                ),
                 false,
             );
             ExitCode::SUCCESS
@@ -117,13 +120,13 @@ pub fn scheduled() -> ExitCode {
     let mut code = ExitCode::SUCCESS;
     if let Some(where_to) = settings.location() {
         let power = settings.battery() || schedule::charger();
-        if power && location::reachable(&where_to) {
+        if power && location::reachable(&where_to) && !schedule::offline(&where_to) {
             let restic = Restic::at(&where_to);
             let ran = jobs::backup(&restic, &jobs::Voice::new(false));
             if ran.ok() {
                 return ExitCode::SUCCESS;
             }
-            if !ran.stopped {
+            if !ran.stopped && ran.code != Some(restic::LOCKED) {
                 failed_today(now, &ran.why(&where_to));
             }
             code = ExitCode::FAILURE;

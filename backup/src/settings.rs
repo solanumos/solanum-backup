@@ -50,6 +50,10 @@ impl Settings {
             .map(str::to_string)
     }
 
+    pub fn mounted(&self) -> String {
+        self.conf.text("mounted").unwrap_or_default().to_string()
+    }
+
     pub fn every(&self) -> Every {
         self.conf
             .word("every", &["daily", "hourly"])
