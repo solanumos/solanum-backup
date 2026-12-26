@@ -70,7 +70,7 @@ pub fn init(asked: &str, events: bool) -> ExitCode {
     match setup::set_up(&location, &mut asking(events), !voice.speaks()) {
         Ok(made) => {
             let goes = t("Backups go to %s", &[&location]);
-            let asked = schedule::schedule().is_none();
+            let asked = schedule::schedule().is_none() && !schedule::usb_on();
             let goes = match asked && events {
                 true => t(
                     "%s. They're made only when you ask. Back up by itself makes one every day",
