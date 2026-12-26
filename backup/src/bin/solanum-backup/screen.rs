@@ -277,7 +277,7 @@ fn by_itself(kept: &Kept, settings: &Settings, seen: &Seen, location: &str) -> V
     let mut rows = vec![
         Row::choice(&t("Back up by itself", &[]), &choices, every)
             .help(&t(
-                "While the computer is on, and on the charger unless On battery too is on. You're told when there's been none for a week",
+                "While the computer is on, and on the charger unless On battery too is on. It also tells you when there's been none for a week",
                 &[],
             ))
             .on_change(set(|value| match Every::named(value) {

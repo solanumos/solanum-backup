@@ -4,7 +4,7 @@ use std::process::ExitCode;
 
 use solanum_backup::location::{self, Prompt};
 use solanum_backup::restic::Restic;
-use solanum_backup::{files, setup};
+use solanum_backup::{files, schedule, setup};
 use solanum_common::events::{self, Answer, Ending, Event, Kind};
 use solanum_common::paths;
 use solanum_common::print::Told;
@@ -70,6 +70,14 @@ pub fn init(asked: &str, events: bool) -> ExitCode {
     match setup::set_up(&location, &mut asking(events), !voice.speaks()) {
         Ok(made) => {
             let goes = t("Backups go to %s", &[&location]);
+            let asked = schedule::schedule().is_none();
+            let goes = match asked && events {
+                true => t(
+                    "%s. They're made only when you ask. Back up by itself makes one every day",
+                    &[&goes],
+                ),
+                false => goes,
+            };
             let words = t(
                 "The password of the backups is in %s. Keep a copy somewhere safe: without it the backups can't be read.",
                 &[&files::password().display()],
@@ -86,6 +94,16 @@ pub fn init(asked: &str, events: bool) -> ExitCode {
             }
             if made.password && voice.speaks() && !events {
                 voice.say(&note);
+            }
+            if asked && !events {
+                let words = t(
+                    "They're made only when you ask. solanum-backup schedule daily makes one every day",
+                    &[],
+                );
+                match voice.speaks() {
+                    true => voice.say(&Event::new(Kind::Note, &words)),
+                    false => println!("{words}"),
+                }
             }
             ExitCode::SUCCESS
         }

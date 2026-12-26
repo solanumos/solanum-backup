@@ -75,7 +75,7 @@ name = "backups.schedule"
 page = "backups"
 section = "By itself"
 label = "Back up by itself"
-help = "While the computer is on, and on the charger unless On battery too is on. You're told when there's been none for a week"
+help = "While the computer is on, and on the charger unless On battery too is on. It also tells you when there's been none for a week"
 keywords = ["automatic", "timer", "daily", "hourly"]
 kind = "choice"
 when = ["backups.place!="]
